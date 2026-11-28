@@ -17,11 +17,18 @@ def available():
     return os.path.exists(SEG_MODEL) and os.path.exists(LAMA_MODEL)
 
 
+def reset_sessions():
+    """그래픽카드 사용을 켜고 끌 때 모델을 새로 불러오게"""
+    with _lock:
+        _sess.clear()
+
+
 def _session(path):
     with _lock:
         if path not in _sess:
             import onnxruntime as ort
-            provs = [p for p in ('DmlExecutionProvider', 'CUDAExecutionProvider') if p in ort.get_available_providers()]
+            import gpu
+            provs = gpu.gpu_providers()
             so = ort.SessionOptions()
             s = None
             for p in provs + ['CPUExecutionProvider']:
@@ -41,7 +48,11 @@ def _run(path, feeds):
     import gpu
     s, lk = _session(path)
     try:
-        with (gpu.LOCK if gpu.uses_gpu(s) else lk):
+        if gpu.uses_gpu(s):
+            gpu.mark()
+            with gpu.LOCK:
+                return s.run(None, feeds)
+        with lk:
             return s.run(None, feeds)
     except Exception:
         if 'CPUExecutionProvider' == s.get_providers()[0]:

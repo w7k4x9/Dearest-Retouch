@@ -113,7 +113,7 @@ class Upscaler:
     def __init__(self, prefer_gpu=True):
         import onnxruntime as ort
         avail = ort.get_available_providers()
-        order = (['DmlExecutionProvider', 'CUDAExecutionProvider'] if prefer_gpu else []) + ['CPUExecutionProvider']
+        order = (_gpu.gpu_providers() if prefer_gpu else []) + ['CPUExecutionProvider']
         so = ort.SessionOptions()
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.sess, self.device = None, 'CPU'
@@ -148,6 +148,8 @@ class Upscaler:
             for i in range(nx):
                 t = x[:, :, j * th:j * th + th + 2 * P, i * tw:i * tw + tw + 2 * P]
                 with self.lock:
+                    if _gpu.uses_gpu(self.sess):
+                        _gpu.mark()
                     with (_gpu.LOCK if _gpu.uses_gpu(self.sess) else _nolock):
                         o = self.sess.run(None, {'x': np.ascontiguousarray(t)})[0][0]
                 out[:, j * th * S:(j + 1) * th * S, i * tw * S:(i + 1) * tw * S] = o[:, P * S:(P + th) * S, P * S:(P + tw) * S]
@@ -292,6 +294,10 @@ class Engine:
     def __init__(self):
         self._up = None
         self._up_lock = threading.Lock()
+
+    def reset_device(self):
+        with self._up_lock:
+            self._up = None
 
     def upscaler(self):
         with self._up_lock:

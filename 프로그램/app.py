@@ -53,6 +53,16 @@ class Api:
         self._running = False
         self._settings = _load_settings()
         self._lock = threading.Lock()
+        # 지난번에 그래픽카드를 쓰다가 꺼졌으면 → 이번부터 CPU 로 (설정에서 다시 켤 수 있음)
+        import gpu
+        self._gpu_notice = None
+        if gpu.crashed_last_time():
+            if self._settings.get('use_gpu', True):
+                self._settings['use_gpu'] = False
+                self._write()
+                self._gpu_notice = '지난번에 그래픽카드로 작업하다 프로그램이 꺼져서, 그래픽카드 대신 CPU 로 바꿨어요. 조금 느리지만 안 꺼져요.'
+            gpu.unmark()
+        gpu.USE = bool(self._settings.get('use_gpu', True))
         self._max = False
         self._crop_cache = {}
 
@@ -65,7 +75,22 @@ class Api:
             user_presets={k: core.clean_params(v) for k, v in s.get('user_presets', {}).items()},
             last=s.get('last', {}),
             colors=s.get('colors', DEFAULT_COLORS),
+            use_gpu=bool(s.get('use_gpu', True)),
+            gpu_notice=self._gpu_notice,
         )
+
+    def set_gpu(self, on):
+        """그래픽카드 사용 켜기/끄기 (작업 중이 아닐 때)"""
+        import gpu, head
+        if self._running:
+            return dict(ok=False, why='작업이 끝난 뒤에 바꿀 수 있어요')
+        self._settings['use_gpu'] = bool(on)
+        self._write()
+        gpu.USE = bool(on)
+        self._engine.reset_device()
+        try: head.reset_sessions()
+        except Exception: pass
+        return dict(ok=True, device=self.device())
 
     def save_last(self, data):
         self._settings['last'] = data
@@ -212,6 +237,7 @@ class Api:
 
     def restart_app(self):
         try:
+            import gpu; gpu.unmark()     # 정상 재시작: 꺼짐 표시 지우기
             updater.restart()
         finally:
             threading.Thread(target=self._win.destroy, daemon=True).start()
@@ -659,6 +685,8 @@ def main():
         w.dom.document.events.dragover += DOMEventHandler(noop, True, True, debounce=500)
         w.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
 
+    import atexit, gpu
+    atexit.register(gpu.unmark)          # 정상으로 닫으면 '그래픽카드 쓰다 꺼짐' 표시를 지움
     ico = os.path.join(HERE, 'icon.ico')
     try:   # 창·작업 표시줄 아이콘 (이걸 안 주면 파이썬 아이콘이 들어감)
         webview.start(bind, win, gui='edgechromium' if sys.platform == 'win32' else None, debug=False, icon=ico)

@@ -253,6 +253,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     <div class="sb-foot">
       <div class="row"><span>하위 폴더 포함</span><input type="checkbox" class="sw" id="recursive" checked onchange="onRecursive()"></div>
       <div class="row small"><span class="muted">처리할 이미지</span><b id="totalCount">0장</b></div>
+      <div class="row small"><span>그래픽카드 사용</span><input type="checkbox" class="sw" id="useGpu" checked onchange="onGpu()"></div>
       <div class="tiny" id="deviceInfo">확대 장치 확인 중…</div>
       <div class="verrow"><span class="tiny" id="verInfo"></span><button class="uppill" id="upPill" onclick="openUpdate()">업데이트</button></div>
     </div>
@@ -520,12 +521,21 @@ async function init(){
   if (L.crop) Object.assign(S.crop, L.crop);
   S.colors = st.colors || {};
   buildSliders(); buildFx(); syncCropCtl(); buildColors(); buildPresets(); syncMode(); syncView();
+  $('#useGpu').checked = st.use_gpu !== false;
   api('device').then(d => $('#deviceInfo').textContent = '확대 장치: ' + d);
+  if (st.gpu_notice) setTimeout(() => { ask('그래픽카드를 껐어요', st.gpu_notice + '<br>왼쪽 아래 “그래픽카드 사용”에서 다시 켤 수 있어요.', false, '', () => {}, '알겠어요'); $('#askNo').style.display = 'none'; }, 600);
   $('#verInfo').textContent = 'v' + st.version;
   setTimeout(checkUpdate, 1500);
   api('head_status').then(r => { S.headOk = r.ok; if (!r.ok){ S.fx.head = false; $('#head').checked = false; $('#head').disabled = true; syncFx(); $('#headStatus').textContent = '머리 줄이기 부품이 없어요 — 설치.bat 을 다시 실행해 주세요.'; } });
   api('has_rename_log').then(v => $('#undoBtn').style.display = v ? '' : 'none');
   api('nose_status').then(r => { S.noseOk = r.ok; if (!r.ok){ $('#nose').checked = false; $('#nose').disabled = true; S.fx.nose = false; syncFx(); $('#noseStatus').textContent = (r.why || '') + ' — 설치.bat 을 다시 실행해 주세요.'; $('#noseOpts').style.display = ''; } });
+}
+async function onGpu(){
+  const on = $('#useGpu').checked;
+  $('#deviceInfo').textContent = '확대 장치 바꾸는 중…';
+  const r = await api('set_gpu', on);
+  if (!r || !r.ok){ $('#useGpu').checked = !on; $('#deviceInfo').textContent = (r && r.why) || '바꾸지 못했어요'; return; }
+  $('#deviceInfo').textContent = '확대 장치: ' + r.device + (on ? '' : ' (느리지만 안정적)');
 }
 function presetParams(n){ return Object.assign({}, S.presets[n] || S.user[n] || S.presets['블루 뉴트럴']); }
 function saveLast(){ api('save_last', {preset:S.preset, params:S.params, opts:opts(), view:S.view, fx:S.fx, crop:S.crop}); syncMode(); }
