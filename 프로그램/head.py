@@ -311,6 +311,10 @@ def widen_pil(im, amount, L=None, alpha=None):
 
 
 # ------------------------------------------------------------------ 머리 줄이기 (유동화 방식)
+FACE_OVAL_IDX = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+                 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
+
+
 def liquify(rgb, L, amount, alpha=None):
     """셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
     잘라내고 붙이는 게 아니라 픽셀을 밀어 넣는 방식이라 이음새·빈자리 메우기가 없어요.
@@ -350,8 +354,6 @@ def liquify(rgb, L, amount, alpha=None):
     cu, cv = (u0 + u1) / 2, (v0 + v1) / 2                 # 머리 가운데(턱~정수리 중간)
     a, b = max((u1 - u0) / 2, 0.4 * fh), max((v1 - v0) / 2, 0.4 * fh)
     k = 1.0 - float(np.clip(amount, 0, 0.3))
-    # 머리가 화면 위·옆으로 잘려 있으면, 오므리는 중심을 그 가장자리로 옮겨요.
-    # (화면 밖에는 그림이 없어서, 가운데로 당기면 가장자리에 거울처럼 비친 머리카락이 생기기 때문)
     def edge_dist(dirv, base):
         ts = []
         for comp, lo, hi in ((0, 0, w - 1), (1, 0, h - 1)):
@@ -361,39 +363,32 @@ def liquify(rgb, L, amount, alpha=None):
                     t = (lim - base[comp]) / d
                     if t > 0: ts.append(t)
         return min(ts) if ts else 1e9
-    base = chin + cu * rt
-    t_top = edge_dist(up, base)
-    anchored = t_top < v1 + 0.15 * fh       # 정수리가 화면 위에 걸림 → 위 가장자리 기준으로 오므림
-    if anchored:
-        cv = t_top
-    cpt = chin + cv * up
-    t_r, t_l = edge_dist(rt, cpt), edge_dist(-rt, cpt)
-    if t_r < (u1 - cu) + 0.1 * fh:
-        cu = cu + max(0.0, (u1 - cu) - t_r)
-    elif t_l < (cu - u0) + 0.1 * fh:
-        cu = cu - max(0.0, (cu - u0) - t_l)
+    # 오므리는 중심 = 얼굴 가운데(코 근처). 얼굴이 제자리에서 작아지고, 머리카락은 그만큼 얼굴 쪽으로 따라와요.
+    fc = L[FACE_OVAL_IDX].astype(np.float32).mean(0)
+    cu = float((fc - chin) @ rt); cv = float((fc - chin) @ up)
+    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh))
+    # 머리(머리카락 포함) 끝까지의 거리 → 타원 크기. 턱까지는 꼭 들어가게.
+    a = float(np.clip(max(cu - u0, u1 - cu), 0.55 * fh, 1.3 * fh))
+    b_up = float(np.clip(v1 - cv, 0.6 * fh, 1.3 * fh))
+    b_dn = cv / (k * 0.95)
     # 턱 아래 남은 공간이 좁으면(얼굴이 화면을 꽉 채운 컷) 목·가슴이 꼬이지 않게 줄이는 양을 자동으로 낮춰요
     room = edge_dist(-up, chin + cu * rt)
-    w_down = float(min(0.6 * fh, 0.8 * room))
-    lim = 0.4 * w_down / max(cv, 1.0)
+    w_down = float(min(0.55 * fh, 0.8 * room))
+    lim = 0.45 * w_down / max(cv, 1.0)
     if amount > lim:
         k = 1.0 - max(0.0, lim)
         if k > 0.995:
             return rgb, dict(skipped='화면이 꽉 차서 줄일 공간이 없음')
+        b_dn = cv / (k * 0.95)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     du = (xx - chin[0]) * rt[0] + (yy - chin[1]) * rt[1] - cu
     dv = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1] - cv
-    # 아래쪽(목·어깨)은 금방 영향이 줄어들게: 어깨까지 같이 좁아지지 않도록
-    if anchored:
-        bd = cv / (k * 0.97)                # 턱까지 완전히 오므려지게
-        bv = np.where(dv >= 0, bd, bd)
-    else:
-        bv = np.where(dv >= 0, b, b * 0.7)
+    bv = np.where(dv >= 0, b_up, b_dn)
     rho = np.sqrt((du / a) ** 2 + (dv / bv) ** 2)
     r1 = k * 1.02
-    # 머리 바깥으로 얼굴 높이의 0.6배 거리 안에서 서서히 원래대로 (배경·어깨는 거의 그대로)
+    # 머리 바깥으로 얼굴 높이의 0.55배 거리 안에서 서서히 원래대로 (배경·어깨는 거의 그대로)
     along_v = np.abs(dv) * a > np.abs(du) * bv
-    width = np.where(along_v, np.where(dv >= 0, 0.6 * fh, w_down) / bv, 0.6 * fh / a)
+    width = np.where(along_v, np.where(dv >= 0, 0.55 * fh, w_down) / bv, 0.55 * fh / a)
     t = np.clip((rho - r1) / width, 0, 1)
     t = t * t * (3 - 2 * t)
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
@@ -402,9 +397,9 @@ def liquify(rgb, L, amount, alpha=None):
     py = chin[1] + (su + cu) * rt[1] + (sv + cv) * up[1]
     # 화면 가장자리는 움직이지 않게(밖에서 끌어올 그림이 없으니 번짐 방지)
     edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
-    f = np.clip(edge / max(4.0, 0.15 * fh), 0, 1); f = f * f * (3 - 2 * f)
+    f = np.clip(edge / max(4.0, 0.3 * fh), 0, 1); f = f * f * (3 - 2 * f)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
                     cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-    return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), a=float(a), b=float(b), amount=round(1 - k, 3))
+    return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), a=float(a), b=float(b_up), amount=round(1 - k, 3))
