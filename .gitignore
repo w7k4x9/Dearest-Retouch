@@ -8,3 +8,5 @@ __pycache__/
 프로그램/models/anime_seg.onnx
 프로그램/models/lama.onnx
 *.part
+프로그램/작업기록.log
+프로그램/오류.log

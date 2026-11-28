@@ -235,7 +235,7 @@ def apply_pil(im, amount, L=None, alpha=None):
     if L is None:
         return im, 'noface'
     rgb = np.asarray(rgb_im, np.float32) / 255.0
-    out, _ = shrink(rgb, L, amount, alpha=alpha)
+    out, _ = liquify(rgb, L, amount, alpha=alpha)
     res = Image.fromarray((out * 255 + 0.5).astype(np.uint8))
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
@@ -308,3 +308,103 @@ def widen_pil(im, amount, L=None, alpha=None):
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
     return res, 'done'
+
+
+# ------------------------------------------------------------------ 머리 줄이기 (유동화 방식)
+def liquify(rgb, L, amount, alpha=None):
+    """셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
+    잘라내고 붙이는 게 아니라 픽셀을 밀어 넣는 방식이라 이음새·빈자리 메우기가 없어요.
+    머리 범위는 애니 분할 AI(머리카락까지)로 찾고, 없으면 얼굴 랜드마크로 어림해요.
+    rgb float32 0..1, amount 0..0.3. 반환 (결과, 정보 dict)"""
+    if L is None or amount <= 0.001:
+        return rgb, None
+    h, w = rgb.shape[:2]
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(top - chin))
+    if fh < 8:
+        return rgb, None
+    up = (top - chin) / fh
+    rt = np.array([-up[1], up[0]], np.float32)
+    # 머리(머리카락 포함) 범위
+    box = None
+    try:
+        if alpha is None:
+            alpha = segment((rgb * 255 + 0.5).astype(np.uint8))
+        wm, _, _ = weight_map((h, w), L, rgb, alpha)
+        ys, xs = np.nonzero(wm > 0.5)
+        if len(xs) > 200:
+            du = (xs - chin[0]) * rt[0] + (ys - chin[1]) * rt[1]
+            dv = (xs - chin[0]) * up[0] + (ys - chin[1]) * up[1]
+            u0, u1 = np.percentile(du, [1, 99]); v1 = np.percentile(dv, 99)
+            box = (float(u0), float(u1), 0.0, float(v1))
+    except Exception:
+        box = None
+    if box is None:     # 랜드마크로 어림: 머리카락까지 얼굴보다 조금 크게
+        oval = L[[10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+                  148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]]
+        du = (oval[:, 0] - chin[0]) * rt[0] + (oval[:, 1] - chin[1]) * rt[1]
+        box = (float(du.min()) - 0.2 * fh, float(du.max()) + 0.2 * fh, 0.0, 1.35 * fh)
+    u0, u1, v0, v1 = box
+    # 너무 엉뚱한 범위면 얼굴 크기 기준으로 제한
+    u0 = max(u0, -1.3 * fh); u1 = min(u1, 1.3 * fh); v1 = float(np.clip(v1, 1.0 * fh, 1.8 * fh))
+    cu, cv = (u0 + u1) / 2, (v0 + v1) / 2                 # 머리 가운데(턱~정수리 중간)
+    a, b = max((u1 - u0) / 2, 0.4 * fh), max((v1 - v0) / 2, 0.4 * fh)
+    k = 1.0 - float(np.clip(amount, 0, 0.3))
+    # 머리가 화면 위·옆으로 잘려 있으면, 오므리는 중심을 그 가장자리로 옮겨요.
+    # (화면 밖에는 그림이 없어서, 가운데로 당기면 가장자리에 거울처럼 비친 머리카락이 생기기 때문)
+    def edge_dist(dirv, base):
+        ts = []
+        for comp, lo, hi in ((0, 0, w - 1), (1, 0, h - 1)):
+            d = dirv[comp]
+            if abs(d) > 1e-6:
+                for lim in (lo, hi):
+                    t = (lim - base[comp]) / d
+                    if t > 0: ts.append(t)
+        return min(ts) if ts else 1e9
+    base = chin + cu * rt
+    t_top = edge_dist(up, base)
+    anchored = t_top < v1 + 0.15 * fh       # 정수리가 화면 위에 걸림 → 위 가장자리 기준으로 오므림
+    if anchored:
+        cv = t_top
+    cpt = chin + cv * up
+    t_r, t_l = edge_dist(rt, cpt), edge_dist(-rt, cpt)
+    if t_r < (u1 - cu) + 0.1 * fh:
+        cu = cu + max(0.0, (u1 - cu) - t_r)
+    elif t_l < (cu - u0) + 0.1 * fh:
+        cu = cu - max(0.0, (cu - u0) - t_l)
+    # 턱 아래 남은 공간이 좁으면(얼굴이 화면을 꽉 채운 컷) 목·가슴이 꼬이지 않게 줄이는 양을 자동으로 낮춰요
+    room = edge_dist(-up, chin + cu * rt)
+    w_down = float(min(0.6 * fh, 0.8 * room))
+    lim = 0.4 * w_down / max(cv, 1.0)
+    if amount > lim:
+        k = 1.0 - max(0.0, lim)
+        if k > 0.995:
+            return rgb, dict(skipped='화면이 꽉 차서 줄일 공간이 없음')
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    du = (xx - chin[0]) * rt[0] + (yy - chin[1]) * rt[1] - cu
+    dv = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1] - cv
+    # 아래쪽(목·어깨)은 금방 영향이 줄어들게: 어깨까지 같이 좁아지지 않도록
+    if anchored:
+        bd = cv / (k * 0.97)                # 턱까지 완전히 오므려지게
+        bv = np.where(dv >= 0, bd, bd)
+    else:
+        bv = np.where(dv >= 0, b, b * 0.7)
+    rho = np.sqrt((du / a) ** 2 + (dv / bv) ** 2)
+    r1 = k * 1.02
+    # 머리 바깥으로 얼굴 높이의 0.6배 거리 안에서 서서히 원래대로 (배경·어깨는 거의 그대로)
+    along_v = np.abs(dv) * a > np.abs(du) * bv
+    width = np.where(along_v, np.where(dv >= 0, 0.6 * fh, w_down) / bv, 0.6 * fh / a)
+    t = np.clip((rho - r1) / width, 0, 1)
+    t = t * t * (3 - 2 * t)
+    g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
+    su, sv = du * g, dv * g
+    px = chin[0] + (su + cu) * rt[0] + (sv + cv) * up[0]
+    py = chin[1] + (su + cu) * rt[1] + (sv + cv) * up[1]
+    # 화면 가장자리는 움직이지 않게(밖에서 끌어올 그림이 없으니 번짐 방지)
+    edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
+    f = np.clip(edge / max(4.0, 0.15 * fh), 0, 1); f = f * f * (3 - 2 * f)
+    px = xx + (px - xx) * f
+    py = yy + (py - yy) * f
+    out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
+                    cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), a=float(a), b=float(b), amount=round(1 - k, 3))

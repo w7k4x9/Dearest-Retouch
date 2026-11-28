@@ -12,7 +12,7 @@ ZIP_URL = f'https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}'
 
 HERE = os.path.dirname(os.path.abspath(__file__))           # ...\보정 작업실\프로그램
 ROOT = os.path.dirname(HERE)                                # ...\보정 작업실
-KEEP = {'.venv', '설정.json', '이름정리_기록', '__pycache__'}
+KEEP = {'.venv', '설정.json', '이름정리_기록', '__pycache__', '오류.log', '작업기록.log'}
 KEEP_MODELS = {'anime_seg.onnx', 'lama.onnx'}
 TOP_FILES = ['설치.bat', '보정 작업실 실행.bat', '문제 확인용 실행.bat', 'version.json']
 

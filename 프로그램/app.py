@@ -411,7 +411,7 @@ class Api:
                 else:
                     if 'alpha' not in c:
                         c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
-                    rgb, _ = head.shrink(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'])
+                    rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'])
                     head_info = 'done'
             if fx.get('widen') and float(fx.get('widen_amt', 0)) > 0 and core.head_available():
                 import head, face
@@ -554,18 +554,26 @@ def _app_identity():
     if sys.platform != 'win32':
         return
     try:
-        import ctypes
-        from shortcut import APP_ID
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
-    except Exception:
-        pass
-    try:   # 시작 메뉴 바로가기가 없으면 만들어둠 (작업 표시줄 고정이 이걸 씀)
+        import taskbar
+        taskbar.set_process_id()
+    except Exception as e:
+        _log_error('앱 ID', e)
+    try:   # 시작 메뉴 바로가기 (pywin32 가 있을 때만; 없어도 창에 직접 붙이는 방식으로 고정은 됨)
         import shortcut
         d, s = shortcut.paths()
-        if not os.path.exists(s):
-            shortcut.make(s)
+        shortcut.make(s)
     except Exception:
         pass
+
+
+def _tag_window(win):
+    """작업 표시줄에 고정할 때 쓰일 앱 ID·실행 명령·팔레트 아이콘을 창에 붙임"""
+    try:
+        import taskbar
+        hwnd = int(str(win.native.Handle.ToInt64()))
+        taskbar.tag_window(hwnd)
+    except Exception as e:
+        _log_error('작업 표시줄 아이콘', e)
 
 
 def _set_icon(win):
@@ -595,14 +603,33 @@ def _round_corners(win):
         pass
 
 
+def _crash_log():
+    """갑자기 꺼질 때(파이썬 밖에서 터지는 오류 포함) 원인을 오류.log 에 남김"""
+    try:
+        import faulthandler
+        f = open(os.path.join(HERE, '오류.log'), 'a', encoding='utf-8')
+        f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] 앱 시작 v{APP_VERSION}\n"); f.flush()
+        faulthandler.enable(f, all_threads=True)
+        globals()['_crash_file'] = f
+    except Exception:
+        pass
+    sys.excepthook = lambda t, e, tb: _log_error('처리 안 된 오류', e)
+    try:
+        threading.excepthook = lambda a: _log_error(f'작업 스레드 {a.thread.name if a.thread else ""}', a.exc_value)
+    except Exception:
+        pass
+
+
 def main():
+    _crash_log()
     _app_identity()
     import webview
     from webview.dom import DOMEventHandler
     api = Api()
     win = webview.create_window('보정 작업실', os.path.join(HERE, 'ui', 'index.html'), js_api=api,
                                 width=1360, height=860, min_size=(980, 640), frameless=True, easy_drag=False,
-                                background_color='#ECECEC', text_select=False)
+                                background_color='#ECECEC', text_select=False,
+                                hidden=(sys.platform == 'win32'))
     api._win = win
 
     def on_drop(e):
@@ -615,8 +642,18 @@ def main():
             pass
 
     def bind(w):
-        _round_corners(w)
-        _set_icon(w)
+        w.events.shown.wait(20)        # 창 핸들이 생길 때까지 (숨긴 채로 한 번 만들어짐)
+        # 창을 보이기 전에 작업 표시줄 정보를 붙여야 고정할 때 팔레트 아이콘으로 고정돼요
+        if sys.platform == 'win32':
+            try:
+                _tag_window(w)
+                _set_icon(w)
+                _round_corners(w)
+            finally:
+                w.show()
+        else:
+            _round_corners(w)
+            _set_icon(w)
         noop = lambda e: None
         w.dom.document.events.dragenter += DOMEventHandler(noop, True, True)
         w.dom.document.events.dragover += DOMEventHandler(noop, True, True, debounce=500)

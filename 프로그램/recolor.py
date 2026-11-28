@@ -107,45 +107,128 @@ def hair_mask(rgb, L, alpha=None, src_hue=None, src_tol=30.0):
 
 
 # ------------------------------------------------------------------ 눈
-def eye_mask(rgb, L):
-    """(H,W) 0..1 홍채 마스크"""
+def eye_mask(rgb, L, debug=None):
+    """(H,W) 0..1 홍채 마스크.
+    애니 그림은 얼굴 랜드마크의 '눈 윤곽'이 아래 눈꺼풀 쪽으로 잡히는 일이 많아서(반쯤 감은 눈, 기울어진 얼굴),
+    윤곽 대신 '눈동자 중심' 랜드마크를 기준으로 홍채를 찾아요.
+    1) 눈동자 중심 근처의 색 있는 픽셀로 홍채 색을 정하고
+    2) 중심 둘레 원 안에서 그 색과 비슷하고(눈꺼풀·머리카락·피부·흰자 제외) 중심과 이어진 픽셀만 골라요.
+    감은 눈(가운데에 색이 거의 없음)은 건너뛰어요."""
     h, w = rgb.shape[:2]
     H = hsv(rgb)
     hue, sat, val = H[..., 0], H[..., 1], H[..., 2]
     lab = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2Lab)
+    ab = lab[..., 1:]
+    chroma = np.hypot(ab[..., 0], ab[..., 1])
     face_in = _poly((h, w), L[FACE_OVAL], (0.75, 0.75)) > 0
     eyes = np.zeros((h, w), np.uint8)
     for idx in (LEFT_EYE, RIGHT_EYE):
-        eyes |= _poly((h, w), L[idx], (1.2, 1.7))
-    skin_sel = face_in & (eyes == 0)
-    sc = _palette(lab, skin_sel, k=3)
+        eyes |= _poly((h, w), L[idx], (1.3, 2.6))
+    sc = _palette(lab, face_in & (eyes == 0), k=3)
+    colored = _ss((sat - 0.12) / 0.12) * _ss((val - 0.14) / 0.12) * (1 - _ss((val - 0.97) / 0.03) * (sat < 0.15))
+    if sc is not None:
+        colored = colored * _ss((_pdist(lab, sc) - 8.0) / 6.0)          # 피부·눈두덩 빼기
+    # 피부 색 방향(눈꺼풀·그늘·볼은 밝기만 다르고 색 방향은 같음): 그 방향과 가까운 색은 홍채가 아님
+    if sc is not None:
+        sab = np.asarray(sc, np.float32)[:, 1:]
+        s_ang = np.degrees(np.arctan2(sab[:, 1].mean(), sab[:, 0].mean()))
+    else:
+        s_ang = 60.0                                         # 일반적인 살색 방향
+    def _ang_far(v):
+        an = np.degrees(np.arctan2(v[..., 1], v[..., 0]))
+        dd = np.abs(((an - s_ang + 180) % 360) - 180)
+        return _ss((dd - 18) / 14.0)
+    skin_far = np.maximum(_ang_far(ab), _ss((6 - chroma) / 3.0) * 0)   # 색 방향이 피부와 다른 정도 0..1
+    skin_far = np.where(chroma < 4, 0.0, skin_far).astype(np.float32)
     out = np.zeros((h, w), np.float32)
-    for idx in (LEFT_EYE, RIGHT_EYE):
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    has_iris = len(L) > 477
+    an = np.degrees(np.arctan2(ab[..., 1], ab[..., 0]))
+
+    def angd(x, y):
+        return np.abs(((x - y + 180) % 360) - 180)
+
+    # 1) 눈마다 홍채 색 후보 찾기
+    eyes_info = []
+    for idx, ci, ring in ((LEFT_EYE, 468, (469, 470, 471, 472)), (RIGHT_EYE, 473, (474, 475, 476, 477))):
         pts = L[idx]
-        if np.ptp(pts[:, 0]) < 6:
+        ew = float(np.linalg.norm(pts.max(0) - pts.min(0)))
+        if ew < 8:
             continue
-        roi = _poly((h, w), pts, (1.2, 1.7)).astype(bool)
-        colored = _ss((sat - 0.12) / 0.12) * _ss((val - 0.14) / 0.12) * (1 - _ss((val - 0.97) / 0.03) * (sat < 0.15))
-        m = colored * roi
-        if sc is not None:
-            m = m * _ss((_pdist(lab, sc) - 8.0) / 6.0)          # 눈두덩·피부 빼기
-        sel = m > 0.5
-        if sel.sum() < 6:
+        if has_iris:
+            c = L[ci].astype(np.float32)
+            r_mp = float(np.mean([np.linalg.norm(L[j] - c) for j in ring]))
+        else:
+            c = pts.mean(0).astype(np.float32); r_mp = ew * 0.18
+        r_ir = float(np.clip(r_mp, ew * 0.18, ew * 0.3))
+        R = max(r_ir * 1.8, ew * 0.42)
+        dist = np.hypot(xx - c[0], yy - c[1])
+        # 중심 둘레의 색 있는 픽셀을 색끼리 묶고, 피부(눈꺼풀·그늘)와 다르고 진한 묶음을 홍채로
+        seed_zone = dist < r_ir * 1.3
+        sel = seed_zone & (colored > 0.5) & (skin_far > 0.5)
+        if sel.sum() < max(8, 0.08 * seed_zone.sum()):
+            if debug is not None: debug.append(('감은 눈/색 없음', int(sel.sum()), int(seed_zone.sum())))
             continue
-        # 홍채의 대표 색상에서 너무 먼 색(속눈썹 색, 배경)은 제외
-        hh = hue[sel]
-        ang = np.deg2rad(hh)
-        h0 = np.rad2deg(np.arctan2(np.sin(ang).mean(), np.cos(ang).mean())) % 360
-        m = m * (1 - _ss((hue_dist(hue, h0) - 35) / 25))
-        frac = (m > 0.5).sum() / max(roi.sum(), 1)
-        if frac > 0.75:            # 눈 영역이 통째로 같은 색 = 눈을 잘못 잡음(배경/옷)
+        pts_ab = ab[sel].astype(np.float32)
+        kk = int(min(3, len(pts_ab) // 8))
+        c_ab, bs = np.median(pts_ab, 0), float(np.hypot(*np.median(pts_ab, 0))) * len(pts_ab) ** 0.5
+        if kk >= 2:
+            _, lb, cents = cv2.kmeans(pts_ab, kk, None, (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5), 3, cv2.KMEANS_PP_CENTERS)
+            lb = lb.ravel(); best, bs = None, -1.0
+            for j in range(kk):
+                cnt = int((lb == j).sum())
+                if cnt < max(6, 0.15 * len(pts_ab)):
+                    continue
+                sc_j = float(_ang_far(cents[j]) * np.hypot(*cents[j]) * cnt ** 0.5)   # 흰자(옅은 색)보다 진한 홍채 쪽
+                if sc_j > bs:
+                    bs, best = sc_j, j
+            if best is not None:
+                c_ab = np.median(pts_ab[lb == best], 0)
+        eyes_info.append(dict(ew=ew, c=c, r_ir=r_ir, R=R, dist=dist, sel=sel, c_ab=c_ab, score=bs))
+    if not eyes_info:
+        return out
+    # 2) 두 눈은 같은 색이에요. 더 확실한 눈의 색을 기준으로, 그늘진 눈이 엉뚱한 색(흰자 그늘 등)을 잡았으면 고쳐요
+    ref = max(eyes_info, key=lambda e: e['score'])
+    ref_ang = float(np.degrees(np.arctan2(ref['c_ab'][1], ref['c_ab'][0])))
+    for e in eyes_info:
+        c_ab = e['c_ab']
+        if e is not ref and angd(float(np.degrees(np.arctan2(c_ab[1], c_ab[0]))), ref_ang) > 35:
+            ok = e['sel'] & (angd(an, ref_ang) < 30)
+            if ok.sum() < 6:
+                if debug is not None: debug.append(('다른 눈과 색이 달라 건너뜀',))
+                continue
+            c_ab = np.median(ab[ok], 0)
+        c_ch = float(np.hypot(*c_ab))
+        if c_ch < 5:
+            if debug is not None: debug.append(('회색 눈', c_ch))
             continue
+        ew, c, r_ir, R, dist = e['ew'], e['c'], e['r_ir'], e['R'], e['dist']
+        # 3) 원 안에서 같은 색 방향 + 너무 흐리지 않은 픽셀
+        #    (홍채는 위가 어둡고 아래가 밝은 그라데이션이라 밝기·채도는 넓게 허용)
+        c_ang = float(np.degrees(np.arctan2(c_ab[1], c_ab[0])))
+        m = colored * skin_far * (dist < R) * (1 - _ss((angd(an, c_ang) - 28) / 12.0)) * _ss((chroma - 0.3 * c_ch) / (0.15 * c_ch + 1))
+        m = m * (1 - _ss((dist - R * 0.85) / (R * 0.15)))
+        # 4) 중심과 이어진 덩어리만
+        n, lbl = cv2.connectedComponents((m > 0.5).astype(np.uint8), connectivity=8)
+        near = np.unique(lbl[(dist < r_ir * 1.3) & (m > 0.5)]); near = near[near > 0]
+        if not len(near):
+            continue
+        keep = cv2.dilate(np.isin(lbl, near).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        m = m * keep
+        # 5) 가장자리 테두리: 바로 옆 같은 색 계열은 마저 포함
+        hs = hue[m > 0.5]; a_ = np.deg2rad(hs)
+        h0 = np.rad2deg(np.arctan2(np.sin(a_).mean(), np.cos(a_).mean())) % 360
+        rr = max(1, int(round(ew * 0.03)))
+        ringm = cv2.dilate((m > 0.5).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rr + 1, 2 * rr + 1))).astype(bool)
+        fr = ringm & (dist < R) & (hue_dist(hue, h0) < 30)
+        m = np.maximum(m, fr * _ss((sat - 0.08) / 0.1) * _ss((val - 0.12) / 0.1))
+        if debug is not None: debug.append(('ok', round(c_ch, 1), round(r_ir, 1), int((m > 0.5).sum())))
         out = np.maximum(out, m.astype(np.float32))
     return cv2.GaussianBlur(out, (0, 0), 0.8)
 
 
 # ------------------------------------------------------------------ 색 바꾸기
-def recolor(rgb, mask, target_hex, strength=1.0, src_hue=None, src_tol=30.0, keep_light=0.0):
+def recolor(rgb, mask, target_hex, strength=1.0, src_hue=None, src_tol=30.0, keep_light=0.0, set_hue=False):
     """mask 영역을 목표 색으로. src_hue 가 있으면 그 색 계열만 바꿈.
     keep_light: 0 이면 밝기도 목표 색에 맞추고, 1 이면 원래 밝기 유지."""
     if mask is None or mask.max() < 0.05:
@@ -167,7 +250,7 @@ def recolor(rgb, mask, target_hex, strength=1.0, src_hue=None, src_tol=30.0, kee
     s0 = max(float(np.median(H[..., 1][sel])), 0.05)
     v0 = max(float(np.median(H[..., 2][sel])), 0.05)
     N = H.copy()
-    N[..., 0] = (H[..., 0] + (tgt[0] - h0)) % 360
+    N[..., 0] = tgt[0] if set_hue else (H[..., 0] + (tgt[0] - h0)) % 360   # 눈: 한 색으로(그늘진 쪽도 같은 색)
     N[..., 1] = np.clip(H[..., 1] * (tgt[1] / s0), 0, 1)
     vk = (tgt[2] / v0) * (1 - keep_light) + keep_light
     N[..., 2] = np.clip(H[..., 2] * vk, 0, 1)
@@ -204,7 +287,7 @@ def apply_profile(rgb, L, prof, alpha=None):
     ep = prof.get('eyes') or {}
     if ep.get('on') and ep.get('color'):
         em = eye_mask(rgb, L)
-        rgb, used = recolor(rgb, em, ep['color'], float(ep.get('strength', 1)), keep_light=0.6)
+        rgb, used = recolor(rgb, em, ep['color'], float(ep.get('strength', 1)), keep_light=0.6, set_hue=True)
         masks['eyes'] = used
     return rgb, masks
 

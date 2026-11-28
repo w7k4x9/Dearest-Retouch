@@ -11,6 +11,21 @@ import cv2
 from PIL import Image, ImageFilter, PngImagePlugin
 
 cv2.setNumThreads(2)
+
+_TRACE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '작업기록.log')
+
+
+def _trace(line):
+    """지금 처리 중인 파일을 남겨둠. 프로그램이 갑자기 꺼지면 마지막 줄이 꺼진 장."""
+    try:
+        if line is None:
+            with open(_TRACE, 'w', encoding='utf-8') as f:
+                f.write(time.strftime('%Y-%m-%d %H:%M:%S') + ' 시작\n')
+        else:
+            with open(_TRACE, 'a', encoding='utf-8') as f:
+                f.write(line + '\n')
+    except Exception:
+        pass
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, 'models', 'upscale_x4.onnx')
 EXTS = ('.webp', '.png', '.jpg', '.jpeg')
@@ -407,6 +422,7 @@ class Engine:
 
         pending = []
         todo = []
+        _trace(None)
         for src, root in jobs:
             dst = out_path_for(src, root, mode, opts.get('out_dir'))
             if already_done(src, dst):
@@ -422,8 +438,11 @@ class Engine:
             try:
                 im, meta = futs[idx].result()
             except Exception as e:
+                futs[idx] = None
                 report(os.path.basename(src), 'failed', f'열기 실패: {e}')
                 continue
+            futs[idx] = None        # 다 쓴 장은 바로 놓아줌 (안 그러면 수백 장이 메모리에 쌓여 꺼짐)
+            _trace(f'{idx + 1}/{len(todo)} {src}')
             ai4 = None
             try:
                 if u is not None and not (skip_w and im.size[0] >= skip_w):
@@ -435,8 +454,11 @@ class Engine:
             fu = post.submit(finish, src, dst, im, meta, ai4)
             fu.add_done_callback(lambda _f: inflight.release())
             pending.append(fu)
+            if len(pending) > 16:
+                pending = [f for f in pending if not f.done()]
         for f in pending:
             f.result()
+        pending.clear()
         post.shutdown(); load.shutdown(wait=False, cancel_futures=True)
         stats['cancelled'] = cancel.is_set()
         stats['elapsed'] = time.time() - stats['t0']

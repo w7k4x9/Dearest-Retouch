@@ -369,7 +369,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="opt" style="margin-top:6px"><span>머리 작게</span><input type="checkbox" class="sw" id="head" onchange="onFx()"></div>
           <div id="headOpts">
             <div class="fx sl" data-f="head_amt"><div class="lb"><span>줄이는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.2" step="0.005"></div>
-            <div class="note" id="headStatus">머리를 오려서 줄이고, 드러난 배경은 AI가 새로 채워요. 미리보기는 한 번에 몇 초 걸려요.</div>
+            <div class="note" id="headStatus">셀카 앱 “얼굴 작게”처럼 머리카락까지 가운데로 부드럽게 오므려요. 자르고 붙이지 않아서 이음새가 없어요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>어깨 넓히기 (가로)</span><input type="checkbox" class="sw" id="widen" onchange="onFx()"></div>
           <div id="widenOpts">
@@ -596,7 +596,7 @@ function showNose(info){
 function showHead(info){
   if (!S.fx.head || !S.headOk) return;
   $('#headStatus').innerHTML = info === 'noface' ? '<span style="color:#d70015">이 이미지는 얼굴을 못 찾아서 머리를 안 줄여요.</span>'
-    : '머리를 오려서 줄이고, 드러난 배경은 AI가 새로 채워요. 미리보기는 한 번에 몇 초 걸려요.';
+    : '셀카 앱 “얼굴 작게”처럼 머리카락까지 가운데로 부드럽게 오므려요. 자르고 붙이지 않아서 이음새가 없어요.';
 }
 function resetToPreset(){ S.params = presetParams(S.preset); syncSliders(); requestPreview(); saveLast(); }
 
