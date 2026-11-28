@@ -371,6 +371,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="opt" style="margin-top:6px"><span>머리 작게</span><input type="checkbox" class="sw" id="head" onchange="onFx()"></div>
           <div id="headOpts">
             <div class="fx sl" data-f="head_amt"><div class="lb"><span>줄이는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.2" step="0.005"></div>
+            <div class="fx sl" data-f="head_top"><div class="lb"><span>정수리 누르기 (뜬 머리)</span><span class="v"></span></div><input type="range" min="0" max="0.4" step="0.01"></div>
             <div class="opt sub"><span>배경은 그대로 (드러난 곳 AI로 메우기)</span><input type="checkbox" class="sw" id="headFill" onchange="onFx()"></div>
             <div class="note" id="headStatus">셀카 앱 “얼굴 작게”처럼 머리카락까지 얼굴 쪽으로 부드럽게 오므려요.</div>
           </div>
@@ -483,7 +484,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = (fn, ...a) => window.pywebview.api[fn](...a);
 const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:[], selSrc:null, files:[], cur:null,
-           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_fill:true, widen:false, widen_amt:0.08},
+           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08},
            colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
            tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
 const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','보정 없음'];
@@ -543,7 +544,7 @@ function presetParams(n){ return Object.assign({}, S.presets[n] || S.user[n] || 
 function saveLast(){ api('save_last', {preset:S.preset, params:S.params, opts:opts(), view:S.view, fx:S.fx, crop:S.crop}); syncMode(); }
 function opts(){ return {upscale:$('#upscale').checked, skip_w:$('#skipBig').checked?2000:0, mode:S.mode,
                  out_dir:S.outDir, version:$('#version').value.trim()||'1.0.0', recursive:$('#recursive').checked, fast:true,
-                 nose:S.fx.nose, nose_amt:S.fx.nose_amt, nose_sens:S.fx.nose_sens, head:S.fx.head, head_amt:S.fx.head_amt, head_fill:S.fx.head_fill !== false,
+                 nose:S.fx.nose, nose_amt:S.fx.nose_amt, nose_sens:S.fx.nose_sens, head:S.fx.head, head_amt:S.fx.head_amt, head_fill:S.fx.head_fill !== false, head_top:S.fx.head_top ?? 0.15,
                  widen:S.fx.widen, widen_amt:S.fx.widen_amt, colors:S.colors}; }
 
 // ------------------------------------------------------------ 슬라이더
@@ -578,8 +579,8 @@ function syncSliders(skip){
   const mod = Object.keys(base).some(k => Math.abs(S.params[k] - base[k]) > 1e-6);
   $('#modRow').style.display = mod ? 'flex' : 'none'; $('#modName').textContent = S.preset;
 }
-const FXFMT = {nose_amt:v=>Math.round(v*100)+'%', nose_sens:v=>Math.round(v*100)+'%', head_amt:v=>Math.round(v*100)+'%', widen_amt:v=>Math.round(v*100)+'%'};
-const FXDEF = {nose_amt:1, nose_sens:1, head_amt:0.08, widen_amt:0.08};
+const FXFMT = {nose_amt:v=>Math.round(v*100)+'%', nose_sens:v=>Math.round(v*100)+'%', head_amt:v=>Math.round(v*100)+'%', head_top:v=>Math.round(v*100)+'%', widen_amt:v=>Math.round(v*100)+'%'};
+const FXDEF = {nose_amt:1, nose_sens:1, head_amt:0.08, head_top:0.15, widen_amt:0.08};
 function buildFx(){
   $$('.sl.fx').forEach(row => { const k = row.dataset.f, inp = row.querySelector('input');
     inp.addEventListener('input', () => { S.fx[k] = +inp.value; syncFx(); requestPreview(); });

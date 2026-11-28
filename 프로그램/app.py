@@ -438,7 +438,7 @@ class Api:
                 else:
                     if 'alpha' not in c:
                         c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
-                    rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'], fill=fx.get('head_fill', True) is not False)
+                    rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'], fill=fx.get('head_fill', True) is not False, crown=float(fx.get('head_top', 0.15)))
                     head_info = 'done'
             if fx.get('widen') and float(fx.get('widen_amt', 0)) > 0 and core.head_available():
                 import head, face

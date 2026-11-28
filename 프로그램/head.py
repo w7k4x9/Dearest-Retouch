@@ -294,7 +294,7 @@ def shrink(rgb, L, amount, alpha=None):
     return np.clip(out, 0, 1), dict(gap=gap, alpha=alpha)
 
 
-def apply_pil(im, amount, L=None, alpha=None, fill=True):
+def apply_pil(im, amount, L=None, alpha=None, fill=True, top=0.0):
     """PIL 에 적용. 반환 (이미지, 상태 'done'|'noface')"""
     import face
     rgb_im = im.convert('RGB')
@@ -303,7 +303,7 @@ def apply_pil(im, amount, L=None, alpha=None, fill=True):
     if L is None:
         return im, 'noface'
     rgb = np.asarray(rgb_im, np.float32) / 255.0
-    out, _ = liquify(rgb, L, amount, alpha=alpha, fill=fill)
+    out, _ = liquify(rgb, L, amount, alpha=alpha, fill=fill, crown=top)
     res = Image.fromarray((out * 255 + 0.5).astype(np.uint8))
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
@@ -311,27 +311,32 @@ def apply_pil(im, amount, L=None, alpha=None, fill=True):
 
 
 # ------------------------------------------------------------------ 어깨 넓히기
+_CLEAN_PLATE = True   # 머리 줄이기: 캐릭터 전체를 지운 배경 위에 다시 올리기
 _FILL_WIN = 0     # 0 이면 한 번에(빠름), 숫자면 그 크기 조각으로 나눠(선명하지만 느림)
 
 
-def _composite(rgb, alpha, px, py, wm, fh=100.0, tiled=False):
+def _composite(rgb, alpha, px, py, wm, fh=100.0, tiled=False, layer_alpha=None):
     """캐릭터 층을 (px,py) 역매핑으로 옮기고, 비게 된 자리만 LaMa 로 채워 합성 (넓히기용: 빈자리가 작음)"""
     old_c = cv2.dilate((alpha > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
     a3 = alpha[..., None]
     layer_tmp = np.dstack([rgb * a3, alpha])
-    warped = cv2.remap(layer_tmp, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    warped = cv2.remap(layer_tmp, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     wa = warped[..., 3]
     gap = old_c & (wa < (0.97 if tiled else 0.5)) & (wm > 0.02)   # 머리 줄이기: 옛 머리카락 반투명 자국(후광)까지 메움
     gap = cv2.morphologyEx(gap.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0   # 테두리 1px 잡티 무시
     if gap.sum() > 40:
         r = max(4, int(fh * 0.04))
         hole = cv2.dilate(gap.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
+        if _CLEAN_PLATE:
+            # 캐릭터를 통째로 지운 '빈 배경'을 만든 뒤 그 위에 줄인 캐릭터를 올림 → 머리카락이 메운 곳에 번지지 않음
+            hole = hole | cv2.dilate(old_c.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))).astype(bool)
         plate = (inpaint_tiled(rgb, hole, win=_FILL_WIN) if _FILL_WIN else inpaint(rgb, hole)) if tiled else inpaint(rgb, hole)
     else:
         plate = rgb
     fg = np.where(a3 > 0.02, (rgb - plate * (1 - a3)) / np.maximum(a3, 0.05), rgb)
     fg = np.where(a3 > 0.97, rgb, np.clip(fg, 0, 1))
-    warped = cv2.remap(np.dstack([fg * a3, alpha]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    la = alpha if layer_alpha is None else layer_alpha
+    warped = cv2.remap(np.dstack([fg * la[..., None], la]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     wa = warped[..., 3]
     out = warped[..., :3] + plate * (1 - wa[..., None])
     touched = cv2.dilate(((wm > 0.002) | gap).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
@@ -416,7 +421,7 @@ FACE_OVAL_IDX = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397,
                  148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 
 
-def liquify(rgb, L, amount, alpha=None, fill=True):
+def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     """셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
     잘라내고 붙이는 게 아니라 픽셀을 밀어 넣는 방식이라 이음새·빈자리 메우기가 없어요.
     머리 범위는 애니 분할 AI(머리카락까지)로 찾고, 없으면 얼굴 랜드마크로 어림해요.
@@ -494,18 +499,43 @@ def liquify(rgb, L, amount, alpha=None, fill=True):
     t = t * t * (3 - 2 * t)
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
     su, sv = du * g, dv * g
+    if crown > 0.001:
+        # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
+        tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
+        tp = float(np.clip(crown * tall, 0, 0.45))
+        d0 = (fh - cv) * k                          # 결과 그림에서 이마선 높이(가운데 기준)
+        ramp = _ss((dv - d0) / (0.15 * fh))
+        sv = sv + np.maximum(dv - d0, 0) * tp * ramp * (1 - t) * g
     px = chin[0] + (su + cu) * rt[0] + (sv + cv) * up[0]
     py = chin[1] + (su + cu) * rt[1] + (sv + cv) * up[1]
     # 화면 가장자리는 움직이지 않게(밖에서 끌어올 그림이 없으니 번짐 방지)
     edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
     f = np.clip(edge / max(4.0, 0.3 * fh), 0, 1); f = f * f * (3 - 2 * f)
+    if fill and alpha is not None and available():
+        # 화면 밖에서 끌어오는 곳은 '빈 곳'이 되고 AI 가 배경으로 채워요.
+        # 다만 머리카락이 화면 테두리에 걸려 잘린 쪽은 그 테두리를 고정 (안 그러면 잘린 머리 끝이 일자로 드러남)
+        inf = (1 - t) > 0.05
+        mg = max(4.0, 0.3 * fh)
+        ff = np.ones((h, w), np.float32)
+        lay_a = alpha
+        for side, sl, dist_ in (('top', (slice(0, 2), slice(None)), yy), ('bottom', (slice(h - 2, h), slice(None)), h - 1 - yy),
+                                ('left', (slice(None), slice(0, 2)), xx), ('right', (slice(None), slice(w - 2, w)), w - 1 - xx)):
+            if ((alpha[sl] > 0.5) & inf[sl]).sum() > 0.02 * fh:
+                if side == 'top' and crown > 0.001:
+                    # 정수리를 누를 땐 위 테두리를 붙잡지 않고, 화면에 잘려 있던 머리 끝을 부드럽게 풀어줌
+                    fade = np.clip(yy / max(3.0, 0.06 * fh), 0, 1)
+                    lay_a = lay_a * (fade * fade * (3 - 2 * fade))
+                    continue
+                fs = np.clip(dist_ / mg, 0, 1)
+                ff = np.minimum(ff, fs * fs * (3 - 2 * fs))
+        px = xx + (px - xx) * ff
+        py = yy + (py - yy) * ff
+        # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
+        wm = (1 - t).astype(np.float32)
+        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True, layer_alpha=lay_a)
+        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
-    if fill and alpha is not None and available():
-        # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
-        wm = ((1 - t) * f).astype(np.float32)
-        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
-        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
                     cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), a=float(a), b=float(b_up), amount=round(1 - k, 3))
