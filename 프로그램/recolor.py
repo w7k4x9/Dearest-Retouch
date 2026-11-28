@@ -3,6 +3,7 @@
         얼굴 피부·옷은 피부/옷 색과 비교해서 빼요. '고른 색만' 모드면 그 색 계열만 바꿔요(예: 회색 브릿지는 그대로).
 - 눈:   얼굴 랜드마크의 눈 윤곽 안에서 색이 있는 홍채만 골라요(흰자·눈동자·속눈썹·피부 제외).
 - 색 바꾸는 방식: 명암(밝고 어두운 결)은 그대로 두고, 색상은 목표 색으로 옮기고, 채도·밝기는 목표 색에 맞춰 비율로 조정."""
+import re
 import numpy as np, cv2
 from head import _ss, _palette, _pdist, segment
 
@@ -211,8 +212,8 @@ def apply_profile(rgb, L, prof, alpha=None):
 def character_of(path, names):
     """파일 이름 앞부분(캐릭터_상황) 또는 폴더 이름으로 캐릭터 찾기"""
     import os
-    base = os.path.basename(path)
-    head = base.split('_')[0]
+    base = os.path.splitext(os.path.basename(path))[0]
+    head = re.split(r'[_\s]', base, 1)[0]
     if head in names:
         return head
     for part in reversed(os.path.normpath(os.path.dirname(path)).split(os.sep)):

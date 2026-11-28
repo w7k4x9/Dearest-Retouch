@@ -18,6 +18,15 @@ _SHEP = dict(hair=dict(on=False, color='#2b2b33', strength=1.0, mode='all', src_
 DEFAULT_COLORS = {'노아': _NOA, '노이': _NOA, '셰퍼드': _SHEP, '하운드': _SHEP}
 
 
+def _log_error(where, e):
+    """오류를 프로그램\\오류.log 에 남김 (문의할 때 이 파일을 보내면 됨)"""
+    try:
+        with open(os.path.join(HERE, '오류.log'), 'a', encoding='utf-8') as f:
+            f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {where}: {e}\n{traceback.format_exc()}")
+    except Exception:
+        pass
+
+
 def _b64jpg(im, q=88):
     buf = io.BytesIO()
     im.convert('RGB').save(buf, 'JPEG', quality=q)
@@ -414,8 +423,26 @@ class Api:
             p = core.clean_params(params)
             out = rgb if core.is_identity(p) else core.grade(rgb, p)
             nose_only = mask
-            if color_mask is not None and fx.get('show_mask'):
-                mask = color_mask if mask is None else np.maximum(mask, color_mask)
+            region = None
+            if fx.get('show_mask'):
+                # 색감 보정만 한 원본과 비교해서 그 외 기능(머리·어깨·색 바꾸기·코)으로 달라진 곳을 덩어리로 묶음
+                import cv2 as _cv
+                base = c['rgb'] if core.is_identity(p) else core.grade(c['rgb'], p)
+                diff = (np.abs(out - base).max(-1) > 0.08).astype(np.uint8)
+                k = max(9, int(out.shape[1] * 0.025)) | 1
+                diff = _cv.morphologyEx(diff, _cv.MORPH_OPEN, np.ones((3, 3), np.uint8))
+                diff = _cv.morphologyEx(diff, _cv.MORPH_CLOSE, _cv.getStructuringElement(_cv.MORPH_ELLIPSE, (k, k)))
+                cnts, _ = _cv.findContours(diff, _cv.RETR_EXTERNAL, _cv.CHAIN_APPROX_SIMPLE)
+                cnts = [cc for cc in cnts if _cv.contourArea(cc) > out.shape[0] * out.shape[1] * 0.0015]
+                if cnts:
+                    region = np.zeros(diff.shape, np.uint8)
+                    _cv.drawContours(region, cnts, -1, 1, -1)
+                    o8 = (np.clip(out, 0, 1) * 255).astype(np.uint8)
+                    tint = o8.copy(); tint[region > 0] = (0.75 * tint[region > 0] + 0.25 * np.array([255, 59, 48])).astype(np.uint8)
+                    _cv.drawContours(tint, cnts, -1, (255, 46, 64), max(2, out.shape[1] // 500))
+                    out = tint.astype(np.float32) / 255
+                if nose_only is None:
+                    mask = None
             if mask is not None and fx.get('show_mask'):
                 import cv2
                 hard = (mask > 0.3).astype(np.uint8)
@@ -439,6 +466,7 @@ class Api:
             after = _b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)))
             return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who)
         except Exception as e:
+            _log_error('미리보기', e)
             return dict(error=str(e))
 
     # ---------------------------------------------------------- 배치
@@ -594,7 +622,11 @@ def main():
         w.dom.document.events.dragover += DOMEventHandler(noop, True, True, debounce=500)
         w.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
 
-    webview.start(bind, win, gui='edgechromium' if sys.platform == 'win32' else None, debug=False)
+    ico = os.path.join(HERE, 'icon.ico')
+    try:   # 창·작업 표시줄 아이콘 (이걸 안 주면 파이썬 아이콘이 들어감)
+        webview.start(bind, win, gui='edgechromium' if sys.platform == 'win32' else None, debug=False, icon=ico)
+    except TypeError:
+        webview.start(bind, win, gui='edgechromium' if sys.platform == 'win32' else None, debug=False)
 
 
 if __name__ == '__main__':

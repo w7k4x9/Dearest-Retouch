@@ -71,6 +71,7 @@ svg{display:block}
 .seg.full{display:flex}.seg.full button{flex:1}
 .btn{border:0;background:var(--ctl);box-shadow:var(--shadow);border-radius:6px;padding:4px 12px;font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
 .btn:active{filter:brightness(.95)}
+.btn.toggled{background:#ff3b30;color:#fff}
 .btn.primary{background:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15)}
 .btn.big{height:34px;width:100%;justify-content:center;font-size:13.5px;font-weight:600;border-radius:8px}
 .btn:disabled{opacity:.45}
@@ -102,6 +103,8 @@ svg{display:block}
 .side2 .pic img{max-width:100%;max-height:calc(100vh - 52px - 96px - 36px);object-fit:contain}
 .spin{position:absolute;right:16px;bottom:12px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:sp .7s linear infinite;opacity:0;transition:opacity .2s}
 .spin.on{opacity:1}
+.errbar{position:absolute;left:16px;right:16px;bottom:12px;background:#ff3b30;color:#fff;border-radius:8px;padding:7px 12px;font-size:12px;display:none;user-select:text}
+.errbar.on{display:block}
 @keyframes sp{to{transform:rotate(360deg)}}
 .strip{height:96px;flex:none;border-top:1px solid var(--line);display:flex;gap:6px;padding:10px 12px;overflow-x:auto;overflow-y:hidden;background:var(--panel)}
 .strip::-webkit-scrollbar{height:8px}.strip::-webkit-scrollbar-thumb{background:var(--track);border-radius:4px;border:2px solid var(--panel)}
@@ -260,6 +263,8 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     <div class="toolbar pywebview-drag-region" ondblclick="if(event.target===this||event.target.closest('.ttl'))api('win_max')">
       <div class="ttl"><b id="ttlName">보정 작업실</b><span id="ttlSub">폴더를 추가해 주세요</span></div>
       <div class="seg" id="tabSeg"><button data-t="fix" class="on">보정</button><button data-t="crop">자르기</button><button data-t="name">이름 정리</button></div>
+      <button class="btn" id="diffBtn" onclick="toggleDiff()" title="머리·어깨·색 바꾸기·코 광택으로 바뀐 곳을 빨간 테두리로 표시 (색감 보정은 제외)">
+        <svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 1.6"/></svg>바뀐 곳</button>
       <div class="seg" id="viewSeg">
         <button data-v="split" class="on">분할</button><button data-v="side">나란히</button><button data-v="after">보정본</button>
       </div>
@@ -277,6 +282,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
       <div class="cropwrap" id="cropView" style="display:none"></div>
       <div class="namelist" id="nameList"></div>
       <div class="spin" id="spin"></div>
+      <div class="errbar" id="errbar"></div>
     </div>
     <div class="strip" id="strip"></div>
   </main>
@@ -347,7 +353,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
             <div id="clothList"></div>
             <div style="margin-top:6px"><button class="linkbtn" style="padding:2px 0;color:var(--text2)" onclick="delChar()">이 캐릭터 설정 지우기</button></div>
           </div>
-          <div class="note">파일 이름이 <code>노아_…</code>로 시작하거나 <code>노아</code> 폴더 안에 있으면 노아 설정이 들어가요. 바뀐 곳은 아래 ‘지운 곳 표시’를 켜면 빨갛게 보여요.</div>
+          <div class="note">파일 이름이 <code>노아_…</code>로 시작하거나 <code>노아</code> 폴더 안에 있으면 노아 설정이 들어가요. 바뀐 곳은 위쪽 ‘바뀐 곳’ 버튼을 누르면 빨갛게 보여요.</div>
         </div>
       </section>
       <section class="sec" id="secFace">
@@ -357,7 +363,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div id="noseOpts">
             <div class="fx sl" data-f="nose_amt"><div class="lb"><span>지우는 세기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
             <div class="fx sl" data-f="nose_sens"><div class="lb"><span>찾는 민감도</span><span class="v"></span></div><input type="range" min="0.6" max="1.6" step="0.01"></div>
-            <label class="cbrow"><input type="checkbox" class="chk" id="showMask" checked onchange="onFx()">고친 곳 빨갛게 표시 (미리보기만)</label>
+            <input type="checkbox" id="showMask" hidden>
             <div class="note" id="noseStatus"></div>
           </div>
           <div class="opt" style="margin-top:6px"><span>머리 작게</span><input type="checkbox" class="sw" id="head" onchange="onFx()"></div>
@@ -474,7 +480,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = (fn, ...a) => window.pywebview.api[fn](...a);
 const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:[], selSrc:null, files:[], cur:null,
-           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:true, head:false, head_amt:0.08, widen:false, widen_amt:0.08},
+           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, widen:false, widen_amt:0.08},
            colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
            tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
 const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','보정 없음'];
@@ -570,14 +576,16 @@ function buildFx(){
   syncFx();
 }
 function syncFx(){
-  $('#nose').checked = S.fx.nose; $('#showMask').checked = S.fx.show_mask; $('#head').checked = S.fx.head;
+  $('#nose').checked = S.fx.nose; $('#showMask').checked = S.fx.show_mask;
+  $('#diffBtn').classList.toggle('toggled', !!S.fx.show_mask); $('#head').checked = S.fx.head;
   $('#headOpts').style.display = S.fx.head || !S.headOk ? '' : 'none';
   $('#widen').checked = S.fx.widen; $('#widenOpts').style.display = S.fx.widen ? '' : 'none';
   $('#noseOpts').style.display = S.fx.nose || !S.noseOk ? '' : 'none';
   $$('.sl.fx').forEach(row => { const k = row.dataset.f, inp = row.querySelector('input'); inp.value = S.fx[k];
     inp.style.setProperty('--p', ((S.fx[k] - inp.min) / (inp.max - inp.min) * 100) + '%'); row.querySelector('.v').textContent = FXFMT[k](S.fx[k]); });
 }
-function onFx(){ S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.nose = $('#nose').checked; S.fx.show_mask = $('#showMask').checked; syncFx(); requestPreview(); saveLast(); }
+function toggleDiff(){ S.fx.show_mask = !S.fx.show_mask; syncFx(); requestPreview(); saveLast(); }
+function onFx(){ S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
 function showNose(info){
   const el = $('#noseStatus'); if (!S.fx.nose || !S.noseOk) return;
   if (!info) { el.textContent = ''; return; }
@@ -711,6 +719,8 @@ async function pump(){
   const path = S.cur.path, wb = needBefore || !S.before; needBefore = false;
   const r = await api('preview', path, S.params, 1600, wb, Object.assign({}, S.fx, {show_mask: S.fx.show_mask && !S.holdOrig, colors: S.colors}));
   busy = false;
+  $('#errbar').classList.toggle('on', !!r.error);
+  if (r.error) $('#errbar').textContent = '미리보기에서 오류가 났어요 (프로그램\\오류.log 에 기록): ' + r.error;
   if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h]; drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); }
   if (dirty) pump(); else $('#spin').classList.remove('on');
 }
@@ -841,7 +851,7 @@ function renderColors(){
   $$('#charChips .chip[data-n]').forEach(b => b.onclick = () => { S.colorSel = b.dataset.n; renderColors(); });
   $('#addChar').onclick = () => ask('캐릭터 추가', '파일 이름 맨 앞(예: <code>노아_실내 기쁨</code>의 <b>노아</b>)이나 폴더 이름과 같게 적어주세요.', true, S.who && !S.colors[S.who] ? S.who : '', n => {
       if (!n) return; S.colors[n] = S.colors[n] || NEWPROF(); S.colorSel = n; saveColors(); renderColors(); requestPreview(); }, '추가');
-  const fileName = S.cur ? S.cur.name.split('_')[0] : '';
+  const fileName = S.cur ? S.cur.name.replace(/\.[^.]+$/, '').split(/[_\s]/)[0] : '';
   $('#whoNote').innerHTML = !S.cur ? '' : S.who ? `이 이미지: <b style="color:var(--text)">${esc(S.who)}</b> 설정이 들어가요`
     : `이 이미지는 맞는 캐릭터 설정이 없어요` + (fileName ? ` · <button class="linkbtn" style="display:inline;padding:0" onclick="addWho('${esc(fileName)}')">‘${esc(fileName)}’ 만들기</button>` : '');
   const p = curProf(); $('#colorEditor').style.display = p ? '' : 'none'; if (!p) return;
@@ -895,7 +905,7 @@ function buildColors(){
 }
 function startPick(kind){
   if (!S.cur) return;
-  if (!curProf()) addWho(S.who || S.cur.name.split('_')[0]);
+  if (!curProf()) addWho(S.who || S.cur.name.replace(/\.[^.]+$/, '').split(/[_\s]/)[0]);
   S.picking = kind || 'hair'; document.body.classList.add('picking');
   if (S.view === 'split') { S.view = 'after'; syncView(); }
   $('#whoNote').innerHTML = `<b style="color:var(--accent)">미리보기에서 ${S.picking === 'cloth' ? '바꿀 옷' : '바꿀 머리카락'} 부분을 클릭하세요</b> (Esc 취소)`;

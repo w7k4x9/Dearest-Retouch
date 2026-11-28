@@ -35,16 +35,31 @@ def _session(path):
         return _sess[path]
 
 
+def _run(path, feeds):
+    """모델 실행. 그래픽카드(DirectML 등)에서 실패하면 CPU 로 바꿔서 다시 실행."""
+    s, lk = _session(path)
+    try:
+        with lk:
+            return s.run(None, feeds)
+    except Exception:
+        if 'CPUExecutionProvider' == s.get_providers()[0]:
+            raise
+        import onnxruntime as ort
+        with _lock:
+            cpu = ort.InferenceSession(path, providers=['CPUExecutionProvider'])
+            _sess[path] = (cpu, threading.Lock())
+        with _sess[path][1]:
+            return cpu.run(None, feeds)
+
+
 def segment(rgb_u8, size=1024):
     """캐릭터 알파 (H,W) float 0..1"""
-    s, lk = _session(SEG_MODEL)
     h, w = rgb_u8.shape[:2]
     r = size / max(h, w); nh, nw = int(h * r), int(w * r)
     img = np.zeros((size, size, 3), np.float32)
     ph, pw = (size - nh) // 2, (size - nw) // 2
     img[ph:ph + nh, pw:pw + nw] = cv2.resize(rgb_u8, (nw, nh), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
-    with lk:
-        m = s.run(None, {'img': img.transpose(2, 0, 1)[None]})[0][0, 0]
+    m = _run(SEG_MODEL, {'img': np.ascontiguousarray(img.transpose(2, 0, 1)[None])})[0][0, 0]
     return np.clip(cv2.resize(m[ph:ph + nh, pw:pw + nw], (w, h), interpolation=cv2.INTER_LINEAR), 0, 1)
 
 
@@ -64,9 +79,8 @@ def inpaint(rgb, mask):
     ch, cw = crop.shape[:2]
     im512 = cv2.resize(crop, (512, 512), interpolation=cv2.INTER_AREA)
     m512 = (cv2.resize(cm, (512, 512), interpolation=cv2.INTER_LINEAR) > 0.01).astype(np.float32)
-    s, lk = _session(LAMA_MODEL)
-    with lk:
-        out = s.run(None, {'image': im512.transpose(2, 0, 1)[None].astype(np.float32), 'mask': m512[None, None]})[0][0]
+    out = _run(LAMA_MODEL, {'image': np.ascontiguousarray(im512.transpose(2, 0, 1)[None].astype(np.float32)),
+                            'mask': np.ascontiguousarray(m512[None, None])})[0][0]
     out = out.transpose(1, 2, 0)
     if out.max() > 2: out = out / 255.0
     out = cv2.resize(np.clip(out, 0, 1).astype(np.float32), (cw, ch), interpolation=cv2.INTER_CUBIC)
