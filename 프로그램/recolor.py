@@ -107,7 +107,7 @@ def hair_mask(rgb, L, alpha=None, src_hue=None, src_tol=30.0):
 
 
 # ------------------------------------------------------------------ 눈
-def eye_mask(rgb, L, debug=None):
+def eye_mask(rgb, L, debug=None, odd=False, per_eye=False):
     """(H,W) 0..1 홍채 마스크.
     애니 그림은 얼굴 랜드마크의 '눈 윤곽'이 아래 눈꺼풀 쪽으로 잡히는 일이 많아서(반쯤 감은 눈, 기울어진 얼굴),
     윤곽 대신 '눈동자 중심' 랜드마크를 기준으로 홍채를 찾아요.
@@ -184,15 +184,15 @@ def eye_mask(rgb, L, debug=None):
                     bs, best = sc_j, j
             if best is not None:
                 c_ab = np.median(pts_ab[lb == best], 0)
-        eyes_info.append(dict(ew=ew, c=c, r_ir=r_ir, R=R, dist=dist, sel=sel, c_ab=c_ab, score=bs))
+        eyes_info.append(dict(ew=ew, c=c, r_ir=r_ir, R=R, dist=dist, sel=sel, c_ab=c_ab, score=bs, pts=pts))
     if not eyes_info:
-        return out
+        return [] if per_eye else out
     # 2) 두 눈은 같은 색이에요. 더 확실한 눈의 색을 기준으로, 그늘진 눈이 엉뚱한 색(흰자 그늘 등)을 잡았으면 고쳐요
     ref = max(eyes_info, key=lambda e: e['score'])
     ref_ang = float(np.degrees(np.arctan2(ref['c_ab'][1], ref['c_ab'][0])))
     for e in eyes_info:
         c_ab = e['c_ab']
-        if e is not ref and angd(float(np.degrees(np.arctan2(c_ab[1], c_ab[0]))), ref_ang) > 35:
+        if not odd and e is not ref and angd(float(np.degrees(np.arctan2(c_ab[1], c_ab[0]))), ref_ang) > 35:
             ok = e['sel'] & (angd(an, ref_ang) < 30)
             if ok.sum() < 6:
                 if debug is not None: debug.append(('다른 눈과 색이 달라 건너뜀',))
@@ -224,6 +224,22 @@ def eye_mask(rgb, L, debug=None):
         m = np.maximum(m, fr * _ss((sat - 0.08) / 0.1) * _ss((val - 0.12) / 0.1))
         if debug is not None: debug.append(('ok', round(c_ch, 1), round(r_ir, 1), int((m > 0.5).sum())))
         out = np.maximum(out, m.astype(np.float32))
+        e['mask'] = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 0.8)
+    if per_eye:
+        # 캐릭터의 오른쪽 눈 = 얼굴을 정면으로 봤을 때 그림 왼쪽 (고개를 돌려도 얼굴 방향 기준으로 판단)
+        up = L[10] - L[152]; up = up / (np.linalg.norm(up) + 1e-6)
+        rtv = np.array([-up[1], up[0]], np.float32)
+        res = []
+        found = [e for e in eyes_info if 'mask' in e]
+        for e in found:
+            others = [o for o in found if o is not e]
+            ec = e['pts'].mean(0)
+            if others:
+                side = 'R' if (ec @ rtv) < (others[0]['pts'].mean(0) @ rtv) else 'L'
+            else:   # 한쪽 눈만 보이면 얼굴 가운데(코)와 비교
+                side = 'R' if (ec @ rtv) < (L[1] @ rtv) else 'L'
+            res.append((e['mask'], side))
+        return res
     return cv2.GaussianBlur(out, (0, 0), 0.8)
 
 
@@ -286,9 +302,20 @@ def apply_profile(rgb, L, prof, alpha=None):
             masks['clothes'] = acc
     ep = prof.get('eyes') or {}
     if ep.get('on') and ep.get('color'):
-        em = eye_mask(rgb, L)
-        rgb, used = recolor(rgb, em, ep['color'], float(ep.get('strength', 1)), keep_light=0.6, set_hue=True)
-        masks['eyes'] = used
+        if ep.get('odd') and ep.get('color2'):
+            # 오드아이: 눈마다 따로 찾고 따로 칠함 (color = 캐릭터 오른쪽 눈 = 그림 왼쪽, color2 = 캐릭터 왼쪽 눈)
+            used = None
+            for m_, side in eye_mask(rgb, L, odd=True, per_eye=True):
+                col = ep['color'] if side == 'R' else ep['color2']
+                rgb, u_ = recolor(rgb, m_, col, float(ep.get('strength', 1)), keep_light=0.6, set_hue=True)
+                if u_ is not None:
+                    used = u_ if used is None else np.maximum(used, u_)
+            if used is not None:
+                masks['eyes'] = used
+        else:
+            em = eye_mask(rgb, L)
+            rgb, used = recolor(rgb, em, ep['color'], float(ep.get('strength', 1)), keep_light=0.6, set_hue=True)
+            masks['eyes'] = used
     return rgb, masks
 
 

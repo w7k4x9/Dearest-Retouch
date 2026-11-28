@@ -348,7 +348,9 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
             </div>
             <div class="opt" style="margin-top:4px"><span class="subhead" style="margin:0">눈 색</span><input type="checkbox" class="sw" id="eyesOn"></div>
             <div id="eyesOpts">
-              <div class="row" style="padding:3px 0"><span>바꿀 색</span><span class="colorpick"><input type="color" id="eyesColor"><input class="field hexf" id="eyesHex"></span></div>
+              <div class="opt sub"><span>오드아이 (양쪽 눈 색이 달라요)</span><input type="checkbox" class="sw" id="eyesOdd"></div>
+              <div class="row" style="padding:3px 0"><span id="eyesLbl1">바꿀 색</span><span class="colorpick"><input type="color" id="eyesColor"><input class="field hexf" id="eyesHex"></span></div>
+              <div class="row" id="eyes2Row" style="padding:3px 0"><span>그림 오른쪽 눈<br><small class="muted">캐릭터의 왼쪽 눈</small></span><span class="colorpick"><input type="color" id="eyes2Color"><input class="field hexf" id="eyes2Hex"></span></div>
               <div class="sl cc" data-c="eyes.strength"><div class="lb"><span>세기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
             </div>
             <div class="opt" style="margin-top:4px"><span class="subhead" style="margin:0">옷 색</span><button class="btn" onclick="startPick('cloth')">＋ 이미지에서 옷 고르기</button></div>
@@ -871,6 +873,9 @@ function renderColors(){
   $('#hairOn').checked = !!p.hair.on; $('#eyesOn').checked = !!p.eyes.on;
   $('#hairOpts').style.display = p.hair.on ? '' : 'none'; $('#eyesOpts').style.display = p.eyes.on ? '' : 'none';
   $('#hairColor').value = p.hair.color; $('#hairHex').value = p.hair.color; $('#eyesColor').value = p.eyes.color; $('#eyesHex').value = p.eyes.color;
+  $('#eyesOdd').checked = !!p.eyes.odd; $('#eyes2Row').style.display = p.eyes.odd ? '' : 'none';
+  $('#eyesLbl1').innerHTML = p.eyes.odd ? '그림 왼쪽 눈<br><small class="muted">캐릭터의 오른쪽 눈</small>' : '바꿀 색';
+  const c2 = p.eyes.color2 || p.eyes.color; $('#eyes2Color').value = c2; $('#eyes2Hex').value = c2;
   $$('#hairModeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === p.hair.mode));
   $('#pickRow').style.display = p.hair.mode === 'pick' ? '' : 'none';
   $('#srcDot').style.background = p.hair.src_hue == null ? 'var(--seg)' : `hsl(${p.hair.src_hue},85%,50%)`;
@@ -910,6 +915,10 @@ function buildColors(){
   bindHex('#hairColor', '#hairHex', 'hair'); bindHex('#eyesColor', '#eyesHex', 'eyes');
   $('#hairOn').onchange = () => { const p = curProf(); if (p){ p.hair.on = $('#hairOn').checked; colorChanged(); } };
   $('#eyesOn').onchange = () => { const p = curProf(); if (p){ p.eyes.on = $('#eyesOn').checked; colorChanged(); } };
+  $('#eyesOdd').onchange = () => { const p = curProf(); if (p){ p.eyes.odd = $('#eyesOdd').checked; if (p.eyes.odd && !p.eyes.color2) p.eyes.color2 = p.eyes.color; colorChanged(); } };
+  $('#eyes2Color').addEventListener('input', () => { const p = curProf(); if (!p) return; p.eyes.color2 = $('#eyes2Color').value; $('#eyes2Hex').value = p.eyes.color2; requestPreview(); saveColors(); });
+  $('#eyes2Hex').addEventListener('change', () => { const p = curProf(); let v = $('#eyes2Hex').value.trim(); if (!v.startsWith('#')) v = '#' + v;
+    if (/^#[0-9a-fA-F]{6}$/.test(v) && p){ p.eyes.color2 = v.toLowerCase(); colorChanged(); } else renderColors(); });
   $$('#hairModeSeg button').forEach(b => b.onclick = () => { const p = curProf(); if (p){ p.hair.mode = b.dataset.v; colorChanged(); } });
   $$('.sl.cc').forEach(row => { const [g, k] = row.dataset.c.split('.'), inp = row.querySelector('input');
     inp.addEventListener('input', () => { const p = curProf(); if (!p) return; p[g][k] = +inp.value; renderColors(); requestPreview(); });
