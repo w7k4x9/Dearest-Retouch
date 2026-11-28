@@ -12,6 +12,10 @@ from PIL import Image, ImageFilter, PngImagePlugin
 
 cv2.setNumThreads(2)
 
+import contextlib
+import gpu as _gpu
+_nolock = contextlib.nullcontext()
+
 _TRACE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '작업기록.log')
 
 
@@ -144,7 +148,8 @@ class Upscaler:
             for i in range(nx):
                 t = x[:, :, j * th:j * th + th + 2 * P, i * tw:i * tw + tw + 2 * P]
                 with self.lock:
-                    o = self.sess.run(None, {'x': np.ascontiguousarray(t)})[0][0]
+                    with (_gpu.LOCK if _gpu.uses_gpu(self.sess) else _nolock):
+                        o = self.sess.run(None, {'x': np.ascontiguousarray(t)})[0][0]
                 out[:, j * th * S:(j + 1) * th * S, i * tw * S:(i + 1) * tw * S] = o[:, P * S:(P + th) * S, P * S:(P + tw) * S]
         out = out[:, :h * S, :w * S]
         return (np.clip(out, 0, 1).transpose(1, 2, 0) * 255 + 0.5).astype(np.uint8)

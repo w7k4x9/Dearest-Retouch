@@ -28,6 +28,7 @@ def _session(path):
                 try:
                     if p == 'DmlExecutionProvider':
                         so.enable_mem_pattern = False
+                        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
                     s = ort.InferenceSession(path, so, providers=[p]); break
                 except Exception:
                     continue
@@ -37,9 +38,10 @@ def _session(path):
 
 def _run(path, feeds):
     """모델 실행. 그래픽카드(DirectML 등)에서 실패하면 CPU 로 바꿔서 다시 실행."""
+    import gpu
     s, lk = _session(path)
     try:
-        with lk:
+        with (gpu.LOCK if gpu.uses_gpu(s) else lk):
             return s.run(None, feeds)
     except Exception:
         if 'CPUExecutionProvider' == s.get_providers()[0]:
