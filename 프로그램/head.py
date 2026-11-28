@@ -104,6 +104,61 @@ def inpaint(rgb, mask):
     return res
 
 
+def inpaint_tiled(rgb, mask, win=640):
+    """얇고 긴 빈자리(머리 둘레 띠 등)용: 빈자리를 따라 원래 해상도에 가까운 조각으로 나눠 LaMa 로 채움.
+    한 번에 크게 줄여서 채우면 흐려지기 때문."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return rgb
+    h, w = mask.shape
+    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+    if max(x1 - x0, y1 - y0) * 1.6 + 32 <= win:
+        return inpaint(rgb, mask)
+    win = min(win, max(h, w))
+    step = int(win * 0.7)
+    res = rgb.copy()
+    left = mask.copy()
+    for Y0 in list(range(max(0, y0 - win // 4), max(1, y1 + 1), step)):
+        for X0 in list(range(max(0, x0 - win // 4), max(1, x1 + 1), step)):
+            X0c = int(np.clip(X0, 0, max(0, w - win))); Y0c = int(np.clip(Y0, 0, max(0, h - win)))
+            sub = left[Y0c:Y0c + win, X0c:X0c + win]
+            if sub.sum() < 20:
+                continue
+            # 이 조각 가운데 부분의 빈자리만 채우고(가장자리는 다음 조각이 채움), 채운 곳은 다음 조각의 재료가 됨
+            core = np.zeros_like(sub)
+            mgn = win // 8
+            core[mgn:win - mgn, mgn:win - mgn] = True
+            if X0c == 0: core[:, :mgn] = True
+            if Y0c == 0: core[:mgn, :] = True
+            if X0c + win >= w: core[:, -mgn:] = True
+            if Y0c + win >= h: core[-mgn:, :] = True
+            m = np.zeros_like(left); m[Y0c:Y0c + win, X0c:X0c + win] = sub
+            filled = _inpaint_box(res, m, X0c, Y0c, min(w, X0c + win), min(h, Y0c + win))
+            done = np.zeros_like(left); done[Y0c:Y0c + win, X0c:X0c + win] = sub & core
+            soft = cv2.GaussianBlur(done.astype(np.float32), (0, 0), 1.5)
+            soft = np.maximum(soft, done)[..., None]
+            res = res * (1 - soft) + filled * soft
+            left &= ~done
+    if left.sum() > 20:
+        res = inpaint(res, left)
+    return res
+
+
+def _inpaint_box(rgb, mask, X0, Y0, X1, Y1):
+    crop = rgb[Y0:Y1, X0:X1]; cm = mask[Y0:Y1, X0:X1].astype(np.float32)
+    ch, cw = crop.shape[:2]
+    im512 = cv2.resize(crop, (512, 512), interpolation=cv2.INTER_AREA)
+    m512 = (cv2.resize(cm, (512, 512), interpolation=cv2.INTER_LINEAR) > 0.01).astype(np.float32)
+    out = _run(LAMA_MODEL, {'image': np.ascontiguousarray(im512.transpose(2, 0, 1)[None].astype(np.float32)),
+                            'mask': np.ascontiguousarray(m512[None, None])})[0][0]
+    out = out.transpose(1, 2, 0)
+    if out.max() > 2: out = out / 255.0
+    out = cv2.resize(np.clip(out, 0, 1).astype(np.float32), (cw, ch), interpolation=cv2.INTER_CUBIC)
+    res = rgb.copy()
+    res[Y0:Y1, X0:X1] = out
+    return res
+
+
 def _ss(x):
     x = np.clip(x, 0, 1)
     return x * x * (3 - 2 * x)
@@ -230,7 +285,7 @@ def shrink(rgb, L, amount, alpha=None):
     layer = np.dstack([fg * alpha[..., None], alpha])
     warped = cv2.remap(layer, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
     wa = warped[..., 3]
-    gap = old_c & (wa < 0.5) & (wm > 0.02)
+    gap = old_c & (wa < (0.97 if tiled else 0.5)) & (wm > 0.02)   # 머리 줄이기: 옛 머리카락 반투명 자국(후광)까지 메움
     out = warped[..., :3] + plate * (1 - wa[..., None])
     # 영향 없는 곳은 원본 그대로
     touched = cv2.dilate(((wm > 0.002) | gap).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
@@ -239,7 +294,7 @@ def shrink(rgb, L, amount, alpha=None):
     return np.clip(out, 0, 1), dict(gap=gap, alpha=alpha)
 
 
-def apply_pil(im, amount, L=None, alpha=None):
+def apply_pil(im, amount, L=None, alpha=None, fill=True):
     """PIL 에 적용. 반환 (이미지, 상태 'done'|'noface')"""
     import face
     rgb_im = im.convert('RGB')
@@ -248,7 +303,7 @@ def apply_pil(im, amount, L=None, alpha=None):
     if L is None:
         return im, 'noface'
     rgb = np.asarray(rgb_im, np.float32) / 255.0
-    out, _ = liquify(rgb, L, amount, alpha=alpha)
+    out, _ = liquify(rgb, L, amount, alpha=alpha, fill=fill)
     res = Image.fromarray((out * 255 + 0.5).astype(np.uint8))
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
@@ -256,24 +311,27 @@ def apply_pil(im, amount, L=None, alpha=None):
 
 
 # ------------------------------------------------------------------ 어깨 넓히기
-def _composite(rgb, alpha, px, py, wm, fh=100.0):
+_FILL_WIN = 0     # 0 이면 한 번에(빠름), 숫자면 그 크기 조각으로 나눠(선명하지만 느림)
+
+
+def _composite(rgb, alpha, px, py, wm, fh=100.0, tiled=False):
     """캐릭터 층을 (px,py) 역매핑으로 옮기고, 비게 된 자리만 LaMa 로 채워 합성 (넓히기용: 빈자리가 작음)"""
     old_c = cv2.dilate((alpha > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
     a3 = alpha[..., None]
     layer_tmp = np.dstack([rgb * a3, alpha])
-    warped = cv2.remap(layer_tmp, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    warped = cv2.remap(layer_tmp, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     wa = warped[..., 3]
-    gap = old_c & (wa < 0.5) & (wm > 0.02)
+    gap = old_c & (wa < (0.97 if tiled else 0.5)) & (wm > 0.02)   # 머리 줄이기: 옛 머리카락 반투명 자국(후광)까지 메움
     gap = cv2.morphologyEx(gap.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0   # 테두리 1px 잡티 무시
     if gap.sum() > 40:
         r = max(4, int(fh * 0.04))
         hole = cv2.dilate(gap.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
-        plate = inpaint(rgb, hole)
+        plate = (inpaint_tiled(rgb, hole, win=_FILL_WIN) if _FILL_WIN else inpaint(rgb, hole)) if tiled else inpaint(rgb, hole)
     else:
         plate = rgb
     fg = np.where(a3 > 0.02, (rgb - plate * (1 - a3)) / np.maximum(a3, 0.05), rgb)
     fg = np.where(a3 > 0.97, rgb, np.clip(fg, 0, 1))
-    warped = cv2.remap(np.dstack([fg * a3, alpha]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    warped = cv2.remap(np.dstack([fg * a3, alpha]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     wa = warped[..., 3]
     out = warped[..., :3] + plate * (1 - wa[..., None])
     touched = cv2.dilate(((wm > 0.002) | gap).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
@@ -282,30 +340,60 @@ def _composite(rgb, alpha, px, py, wm, fh=100.0):
 
 
 def widen(rgb, L, amount, alpha=None):
-    """어깨(목 아래 몸) 가로로 넓히기. amount 0..0.3. 얼굴·머리는 그대로."""
+    """어깨 넓히기. amount 0..0.3. 얼굴·머리는 그대로.
+    어깨 점(자세 인식 AI → 없으면 실루엣)을 찾아서, 어깨선 방향으로(몸이 기울면 기운 대로),
+    목에 이어진 그 캐릭터 몸만 넓혀요. 넓어지며 드러난 틈만 AI 로 메워요."""
     if L is None or amount <= 0.001:
         return rgb, None
+    import shoulder
     h, w = rgb.shape[:2]
     if alpha is None:
         alpha = segment((rgb * 255 + 0.5).astype(np.uint8))
     chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
     fh = float(np.linalg.norm(chin - top))
     up = (top - chin) / (fh + 1e-6)
+    sh = shoulder.find(rgb, L, alpha)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    v = ((xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]) / fh
-    # 턱 아래 0.15 부터 0.65 까지 서서히 → 그 아래 몸 전체는 똑같이 넓힘
-    wm = _ss((-v - 0.15) / 0.5)
-    wm = wm * np.clip(cv2.dilate(alpha, np.ones((9, 9), np.uint8)) * 1.5, 0, 1)
+    if sh is not None:
+        pl, pr = np.array(sh['l'], np.float32), np.array(sh['r'], np.float32)
+        d = (pr - pl) / (np.linalg.norm(pr - pl) + 1e-6)          # 어깨선 방향
+        n = np.array([d[1], -d[0]], np.float32)
+        if n @ up < 0: n = -n                                       # 머리 쪽
+        c = (pl + pr) / 2
+        s_ch = max(float((chin - c) @ n), 0.2 * fh)                 # 어깨선 → 턱 높이
+        s = (xx - c[0]) * n[0] + (yy - c[1]) * n[1]
+        # 어깨 점은 관절이라 보이는 어깨 윗선보다 낮아요 → 어깨선보다 조금 위부터 넓히기 시작 (턱·목 윗부분은 그대로)
+        wm = _ss((0.7 * s_ch - s) / (0.55 * s_ch))
+    else:
+        d = np.array([1.0, 0.0], np.float32)
+        v = ((xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]) / fh
+        wm = _ss((-v - 0.15) / 0.5)
+        band = (v < -0.5) & (v > -1.4) & (alpha > 0.5)
+        c = np.array([float(np.median(xx[band])) if band.sum() > 200 else float(chin[0]), float(chin[1])], np.float32)
+    # 목에 이어진 그 캐릭터 몸만 (떨어져 있는 다른 사람·물건은 제외)
+    body = (alpha > 0.5).astype(np.uint8)
+    nk = chin - up * 0.3 * fh
+    nx_, ny_ = int(np.clip(nk[0], 0, w - 1)), int(np.clip(nk[1], 0, h - 1))
+    _, lbl = cv2.connectedComponents(body, connectivity=8)
+    if lbl[ny_, nx_] > 0:
+        mine = (lbl == lbl[ny_, nx_]).astype(np.float32)
+        mine = np.maximum(mine, alpha * (cv2.dilate(mine, np.ones((15, 15), np.uint8)) > 0))   # 반투명 가장자리 포함
+    else:
+        mine = alpha
+    wm = wm * np.clip(cv2.dilate(mine, np.ones((9, 9), np.uint8)) * 1.5, 0, 1)
     wm = cv2.GaussianBlur(wm.astype(np.float32), (0, 0), max(2.0, fh * 0.02))
-    # 몸 중심선: 가슴 높이 캐릭터 영역의 가운데
-    band = (v < -0.5) & (v > -1.4) & (alpha > 0.5)
-    cx = float(np.median(xx[band])) if band.sum() > 200 else float(chin[0])
-    px = xx.copy()
+    # 어깨선 방향 좌표만 늘림 (몸 가운데 기준)
+    p = (xx - c[0]) * d[0] + (yy - c[1]) * d[1]
+    q_x, q_y = xx - p * d[0], yy - p * d[1]
+    ps = p.copy()
     for _ in range(4):
-        wp = cv2.remap(wm, px, yy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        px = cx + (xx - cx) / (1 + amount * wp)
-    out = _composite(rgb, alpha, px.astype(np.float32), yy, wm, fh)
-    return out, dict(alpha=alpha)
+        sx = q_x + ps * d[0]; sy = q_y + ps * d[1]
+        wp = cv2.remap(wm, sx.astype(np.float32), sy.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        ps = p / (1 + amount * wp)
+    px = (q_x + ps * d[0]).astype(np.float32)
+    py = (q_y + ps * d[1]).astype(np.float32)
+    out = _composite(rgb, alpha, px, py, wm, fh)
+    return out, dict(alpha=alpha, shoulders=sh)
 
 
 def widen_pil(im, amount, L=None, alpha=None):
@@ -328,7 +416,7 @@ FACE_OVAL_IDX = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397,
                  148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 
 
-def liquify(rgb, L, amount, alpha=None):
+def liquify(rgb, L, amount, alpha=None, fill=True):
     """셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
     잘라내고 붙이는 게 아니라 픽셀을 밀어 넣는 방식이라 이음새·빈자리 메우기가 없어요.
     머리 범위는 애니 분할 AI(머리카락까지)로 찾고, 없으면 얼굴 랜드마크로 어림해요.
@@ -413,6 +501,11 @@ def liquify(rgb, L, amount, alpha=None):
     f = np.clip(edge / max(4.0, 0.3 * fh), 0, 1); f = f * f * (3 - 2 * f)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
+    if fill and alpha is not None and available():
+        # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
+        wm = ((1 - t) * f).astype(np.float32)
+        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
+        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
                     cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), a=float(a), b=float(b_up), amount=round(1 - k, 3))

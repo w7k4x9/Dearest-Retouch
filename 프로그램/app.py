@@ -428,6 +428,7 @@ class Api:
                     rgb, mask, n = nose.remove_shine(rgb, c['L'], float(fx.get('nose_amt', 1)), float(fx.get('nose_sens', 1)))
                     nose_info = f'fixed:{n}' if mask is not None else 'none'
             head_info = None
+            shoulders = None
             if fx.get('head') and float(fx.get('head_amt', 0)) > 0 and core.head_available():
                 import head, face
                 if 'L' not in c:
@@ -437,7 +438,7 @@ class Api:
                 else:
                     if 'alpha' not in c:
                         c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
-                    rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'])
+                    rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'], fill=fx.get('head_fill', True) is not False)
                     head_info = 'done'
             if fx.get('widen') and float(fx.get('widen_amt', 0)) > 0 and core.head_available():
                 import head, face
@@ -445,7 +446,8 @@ class Api:
                     c['L'] = face.landmarks(c['im'])
                 if c['L'] is not None:
                     al = c.get('alpha') if not head_info == 'done' else None
-                    rgb, _ = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
+                    rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
+                    shoulders = (winfo or {}).get('shoulders')
             p = core.clean_params(params)
             out = rgb if core.is_identity(p) else core.grade(rgb, p)
             nose_only = mask
@@ -489,6 +491,17 @@ class Api:
                         r = int(max(st_[i, 2], st_[i, 3]) / 2 + 8 * k)
                         _c.circle(o8, tuple(int(v) for v in cen_[i]), r, (255, 46, 64), max(1, k))
                     out = o8.astype(np.float32) / 255
+            if fx.get('show_mask') and shoulders:
+                # 찾은 어깨 점 표시 (파란 점·선)
+                import cv2 as _cv
+                o8 = (np.clip(out, 0, 1) * 255).astype(np.uint8).copy()
+                t_ = max(2, out.shape[1] // 400)
+                a_, b_ = tuple(map(int, shoulders['l'])), tuple(map(int, shoulders['r']))
+                _cv.line(o8, a_, b_, (10, 132, 255), t_, _cv.LINE_AA)
+                for q_ in (a_, b_):
+                    _cv.circle(o8, q_, t_ * 4, (255, 255, 255), -1, _cv.LINE_AA)
+                    _cv.circle(o8, q_, t_ * 3, (10, 132, 255), -1, _cv.LINE_AA)
+                out = o8.astype(np.float32) / 255
             after = _b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)))
             return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who)
         except Exception as e:
@@ -649,6 +662,11 @@ def _crash_log():
 def main():
     _crash_log()
     _app_identity()
+    try:   # 어깨 찾기용 자세 인식 모델이 없으면 뒤에서 받아둠 (받는 동안엔 실루엣 방식)
+        import shoulder
+        shoulder.download_async()
+    except Exception as e:
+        _log_error('자세 인식 모델 받기', e)
     import webview
     from webview.dom import DOMEventHandler
     api = Api()

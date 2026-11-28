@@ -37,6 +37,7 @@ echo  필요한 부품 받는 중...
 echo  머리 줄이기용 AI 모델 받는 중... (약 380MB, 처음 한 번만)
 if not exist "models\anime_seg.onnx" curl.exe -L --fail -o "models\anime_seg.onnx.part" https://huggingface.co/skytnt/anime-seg/resolve/main/isnetis.onnx && move /y "models\anime_seg.onnx.part" "models\anime_seg.onnx" >nul
 if not exist "models\lama.onnx" curl.exe -L --fail -o "models\lama.onnx.part" https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx && move /y "models\lama.onnx.part" "models\lama.onnx" >nul
+if not exist "models\dwpose.onnx" curl.exe -L --fail -o "models\dwpose.onnx.part" https://huggingface.co/yzd-v/DWPose/resolve/main/dw-ll_ucoco_384.onnx && move /y "models\dwpose.onnx.part" "models\dwpose.onnx" >nul
 if not exist "models\lama.onnx" echo  [주의] 모델을 못 받았어요. 머리 줄이기만 안 되고 나머지는 다 돼요. 나중에 이 파일을 다시 실행하면 돼요.
 echo  바탕화면 바로가기 만드는 중...
 ".venv\Scripts\python.exe" shortcut.py

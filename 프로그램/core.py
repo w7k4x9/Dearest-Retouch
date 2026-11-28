@@ -327,6 +327,7 @@ class Engine:
         n_amt, n_sens = float(opts.get('nose_amt', 1.0)), float(opts.get('nose_sens', 1.0))
         do_head = bool(opts.get('head')) and float(opts.get('head_amt', 0)) > 0 and head_available()
         h_amt = float(opts.get('head_amt', 0.08))
+        h_fill = opts.get('head_fill', True) is not False
         do_widen = bool(opts.get('widen')) and float(opts.get('widen_amt', 0)) > 0 and head_available()
         w_amt = float(opts.get('widen_amt', 0.08))
         colors = {k: v for k, v in (opts.get('colors') or {}).items() if v and (v.get('hair', {}).get('on') or v.get('eyes', {}).get('on')
@@ -418,7 +419,7 @@ class Engine:
                         stats['nose_noface'] += 1; stats['noface_files'].append(os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src)))
             if do_head:
                 import head
-                im, stt = head.apply_pil(im, h_amt, L, al) if L is not None else (im, 'noface')
+                im, stt = head.apply_pil(im, h_amt, L, al, fill=h_fill) if L is not None else (im, 'noface')
                 al = None   # 머리 모양이 바뀌었으니 다시 오려야 함
                 with lock:
                     if stt == 'done': stats['head_done'] += 1
