@@ -122,6 +122,36 @@ def _silhouette(alpha, L):
     return dict(l=tuple(map(float, pl)), r=tuple(map(float, pr)), src='실루엣')
 
 
+def check(sh, L, shape):
+    """찾은 어깨 점이 말이 되는지 검사. 이상하면 이유(문장), 괜찮으면 None."""
+    if sh is None:
+        return '어깨를 못 찾음'
+    h, w = shape[:2]
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(top - chin))
+    up = (top - chin) / (fh + 1e-6)
+    rt = np.array([-up[1], up[0]], np.float32)
+    pl, pr = np.array(sh['l'], np.float32), np.array(sh['r'], np.float32)
+    span = float(np.linalg.norm(pr - pl))
+    if span < 1.0 * fh:
+        return '어깨가 너무 좁게 잡힘'
+    if span > 4.5 * fh:
+        return '어깨가 너무 넓게 잡힘'
+    d = (pr - pl) / (span + 1e-6)
+    tilt = float(np.degrees(np.arccos(np.clip(abs(d @ rt), 0, 1))))
+    if tilt > 40:
+        return f'어깨선이 얼굴에 비해 {tilt:.0f}° 기울게 잡힘'
+    if (pl - chin) @ up > -0.05 * fh or (pr - chin) @ up > -0.05 * fh:
+        return '어깨가 턱보다 위에 잡힘'
+    mid = (pl + pr) / 2
+    if abs(float((mid - chin) @ rt)) > 1.2 * fh:
+        return '몸 가운데가 얼굴에서 너무 떨어지게 잡힘'
+    for q in (pl, pr):
+        if q[0] < -0.15 * w or q[0] > 1.15 * w or q[1] < -0.15 * h or q[1] > 1.15 * h:
+            return '어깨 점이 그림 밖으로 많이 나감'
+    return None
+
+
 def find(rgb, L, alpha):
     """rgb float 0..1, L 얼굴 랜드마크, alpha 캐릭터 분할(0..1)."""
     if L is None or alpha is None:
@@ -140,7 +170,13 @@ def find(rgb, L, alpha):
             wide = np.linalg.norm(ls - rs) > 0.9 * fh
             if cf[5] > 0.3 and cf[6] > 0.3 and below and wide:
                 a, b = (rs, ls) if rs[0] < ls[0] else (ls, rs)
-                return dict(l=tuple(map(float, a)), r=tuple(map(float, b)), src='자세 인식')
+                sh = dict(l=tuple(map(float, a)), r=tuple(map(float, b)), src='자세 인식')
+                if check(sh, L, alpha.shape) is None:
+                    return sh
         except Exception:
             pass
-    return _silhouette(alpha, L)
+    sh = _silhouette(alpha, L)
+    why = check(sh, L, alpha.shape)
+    if why is not None:
+        return dict(bad=why)          # 믿을 만한 어깨 점이 없음 → 안전한 방식으로
+    return sh

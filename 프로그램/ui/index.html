@@ -380,6 +380,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="opt" style="margin-top:6px"><span>어깨 넓히기 (가로)</span><input type="checkbox" class="sw" id="widen" onchange="onFx()"></div>
           <div id="widenOpts">
             <div class="fx sl" data-f="widen_amt"><div class="lb"><span>넓히는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.25" step="0.005"></div>
+            <div class="note" id="widenWarn" style="color:#b25000;display:none"></div>
             <div class="note">자세 인식 AI로 어깨 점을 찾아 어깨선 방향으로 넓혀요. 얼굴·머리는 그대로예요. “바뀐 곳”을 켜면 찾은 어깨 점이 파란 점으로 보여요.</div>
           </div>
         </div>
@@ -459,6 +460,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
   <div class="cur" id="runCur"></div>
   <div class="stats"><span>완료 <b id="sDone">0</b></span><span>건너뜀 <b id="sSkip">0</b></span><span>실패 <b id="sFail">0</b></span><span id="sNoseW" style="display:none">코 광택 <b id="sNose">0</b></span></div>
   <div class="errs" id="noface" style="color:var(--text2)"></div>
+  <div class="errs" id="review" style="color:#b25000"></div>
   <div class="errs" id="errs"></div>
   <div class="acts" id="runActs"><button class="btn" id="cancelBtn" onclick="cancelRun()">중단</button></div>
 </div>
@@ -736,7 +738,7 @@ async function pump(){
   busy = false;
   $('#errbar').classList.toggle('on', !!r.error);
   if (r.error) $('#errbar').textContent = '미리보기에서 오류가 났어요 (프로그램\\오류.log 에 기록): ' + r.error;
-  if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h]; drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); }
+  if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h]; drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
   if (dirty) pump(); else $('#spin').classList.remove('on');
 }
 function drawView(){
@@ -801,7 +803,7 @@ function startRun(){
 }
 function openRunSheet(){
   $('#runTitle').textContent = '처리 중…'; $('#runSub').textContent = '준비 중…'; $('#barFill').style.width = '0';
-  $('#errs').style.display = 'none'; $('#errs').textContent = ''; $('#noface').style.display = 'none'; $('#runCur').textContent = '';
+  $('#errs').style.display = 'none'; $('#errs').textContent = ''; $('#noface').style.display = 'none'; $('#review').style.display = 'none'; $('#runCur').textContent = '';
   $('#runActs').innerHTML = '<button class="btn" onclick="cancelRun()">중단</button>';
   showSheet('#runSheet');
 }
@@ -825,6 +827,8 @@ window.onFinished = st => {
     if (st.noface_files && st.noface_files.length){ $('#noface').style.display = 'block';
       const why = S.tab === 'crop' ? '얼굴을 못 찾아서 가운데로 자른' : '얼굴을 못 찾아서 얼굴 보정을 안 한';
       $('#noface').textContent = `${why} ${st.noface_files.length}장 (직접 확인해 주세요):\n` + st.noface_files.join('\n'); }
+    if (st.review && st.review.length){ $('#review').style.display = 'block';
+      $('#review').textContent = `⚠︎ 확인해 보면 좋은 장 ${st.review.length}개` + (st.review_file ? ' (목록을 “확인할 이미지.txt”로도 저장했어요)' : '') + ':\n' + st.review.join('\n'); }
     if (st.head_done) $('#runSub').textContent += ` · 머리 줄임 ${st.head_done}장`;
     if (st.widen_done) $('#runSub').textContent += ` · 어깨 넓힘 ${st.widen_done}장`;
     if (st.recolored) $('#runSub').textContent += ` · 색 바꿈 ${st.recolored}장`;

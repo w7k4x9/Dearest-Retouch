@@ -358,6 +358,10 @@ def widen(rgb, L, amount, alpha=None):
     fh = float(np.linalg.norm(chin - top))
     up = (top - chin) / (fh + 1e-6)
     sh = shoulder.find(rgb, L, alpha)
+    warn = None
+    if sh is not None and 'bad' in sh:
+        warn = sh['bad'] + ' → 얼굴 아래를 가로로만 넓힘'
+        sh = None
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     if sh is not None:
         pl, pr = np.array(sh['l'], np.float32), np.array(sh['r'], np.float32)
@@ -398,7 +402,7 @@ def widen(rgb, L, amount, alpha=None):
     px = (q_x + ps * d[0]).astype(np.float32)
     py = (q_y + ps * d[1]).astype(np.float32)
     out = _composite(rgb, alpha, px, py, wm, fh)
-    return out, dict(alpha=alpha, shoulders=sh)
+    return out, dict(alpha=alpha, shoulders=sh, warn=warn)
 
 
 def widen_pil(im, amount, L=None, alpha=None):
@@ -409,10 +413,12 @@ def widen_pil(im, amount, L=None, alpha=None):
         L = face.landmarks(rgb_im)
     if L is None:
         return im, 'noface'
-    out, _ = widen(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha)
+    out, info = widen(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha)
     res = _I.fromarray((out * 255 + 0.5).astype(np.uint8))
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
+    if info and info.get('warn'):
+        return res, 'warn:' + info['warn']
     return res, 'done'
 
 

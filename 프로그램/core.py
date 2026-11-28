@@ -335,7 +335,7 @@ class Engine:
                   or any(cc.get('on', True) for cc in v.get('clothes') or []))}
         do_color = bool(colors) and nose_available()
         total = len(jobs)
-        stats = dict(done=0, skipped=0, failed=0, total=total, errors=[], t0=time.time(), current='', nose_fixed=0, nose_noface=0, noface_files=[], head_done=0, widen_done=0, recolored=0)
+        stats = dict(done=0, skipped=0, failed=0, total=total, errors=[], t0=time.time(), current='', nose_fixed=0, nose_noface=0, noface_files=[], head_done=0, widen_done=0, recolored=0, review=[])
         lock = threading.Lock()
 
         def report(name, kind, err=None):
@@ -396,14 +396,25 @@ class Engine:
                 import recolor
                 who = recolor.character_of(src, list(colors))
                 prof = colors.get(who) if who else None
+            nm = os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src))
+            im0 = im
             if do_nose or do_head or do_widen or prof:
                 import face
                 L = face.landmarks(im.convert('RGB'))
+            # 얼굴을 엉뚱한 곳에서 찾았는지 검사 (캐릭터 밖이거나 크기가 말이 안 되면 얼굴·몸 보정을 건너뜀)
+            if isinstance(L, np.ndarray) and (do_head or do_widen) and head_available():
+                import head as _hd
+                al = _hd.segment((np.asarray(im.convert('RGB')) ).astype(np.uint8))
+                why = face_check(L, al, im.size)
+                if why:
+                    with lock: stats['review'].append(f'{nm} — {why} → 얼굴·몸 보정 건너뜀')
+                    L = None
             if prof is not None and L is not None:
                 import recolor, head as _hd
                 rgb0 = np.asarray(im.convert('RGB'), np.float32) / 255.0
                 need_alpha = ((prof.get('hair') or {}).get('on') or any(cc.get('on', True) for cc in prof.get('clothes') or [])) and head_available()
-                al = _hd.segment((rgb0 * 255 + 0.5).astype(np.uint8)) if need_alpha else None
+                if al is None:
+                    al = _hd.segment((rgb0 * 255 + 0.5).astype(np.uint8)) if need_alpha else None
                 if (prof.get('hair') or {}).get('on') and al is None:
                     prof = dict(prof, hair=dict(prof['hair'], on=False))
                 rgb1, ms = recolor.apply_profile(rgb0, L, prof, al)
@@ -429,8 +440,20 @@ class Engine:
             if do_widen and L is not None:
                 import head
                 im, stt = head.widen_pil(im, w_amt, L, al)
-                if stt == 'done':
+                if stt == 'done' or stt.startswith('warn:'):
                     with lock: stats['widen_done'] += 1
+                if stt.startswith('warn:'):
+                    with lock: stats['review'].append(f'{nm} — 어깨: {stt[5:]}')
+            # 너무 많이 바뀐 장은 확인 목록에 (색감 보정 전 기준)
+            try:
+                if im is not im0 and (do_head or do_widen or prof):
+                    a_ = np.asarray(im0.convert('RGB').resize((256, max(1, int(256 * im0.size[1] / im0.size[0])))), np.float32)
+                    b_ = np.asarray(im.convert('RGB').resize((256, max(1, int(256 * im0.size[1] / im0.size[0])))), np.float32)
+                    frac = float((np.abs(a_ - b_).max(-1) > 40).mean())
+                    if frac > 0.45:
+                        with lock: stats['review'].append(f'{nm} — 그림의 {frac * 100:.0f}%가 바뀜 (평소보다 많음)')
+            except Exception:
+                pass
             return im, meta
 
         pending = []
@@ -473,12 +496,39 @@ class Engine:
             f.result()
         pending.clear()
         post.shutdown(); load.shutdown(wait=False, cancel_futures=True)
+        if stats['review']:
+            try:
+                root0 = jobs[0][1] if os.path.isdir(jobs[0][1]) else os.path.dirname(jobs[0][1])
+                rdir = root0 if mode == 'inplace' else os.path.dirname(out_path_for(jobs[0][0], jobs[0][1], mode, opts.get('out_dir')))
+                with open(os.path.join(rdir, '확인할 이미지.txt'), 'w', encoding='utf-8') as f:
+                    f.write('자동 보정 중 확인이 필요해 보이는 이미지예요.\n\n' + '\n'.join(stats['review']) + '\n')
+                stats['review_file'] = os.path.join(rdir, '확인할 이미지.txt')
+            except Exception:
+                pass
         stats['cancelled'] = cancel.is_set()
         stats['elapsed'] = time.time() - stats['t0']
         return stats
 
 
 # ------------------------------------------------------------------ 머리 줄이기
+def face_check(L, alpha, size):
+    """얼굴 랜드마크가 말이 되는지: 턱·이마·두 눈이 캐릭터(오린 영역) 안에 있고, 얼굴 크기가 그림에 비해 적당한지."""
+    W, H = size
+    chin, top = L[152], L[10]
+    fh = float(np.linalg.norm(top - chin))
+    if fh < 0.05 * H or fh > 1.3 * H:
+        return f'얼굴 크기가 이상하게 잡힘 ({fh / H * 100:.0f}%)'
+    if alpha is not None:
+        pts = [chin, top, L[[33, 133]].mean(0), L[[263, 362]].mean(0)]
+        inside = 0
+        for q in pts:
+            x, y = int(np.clip(q[0], 0, alpha.shape[1] - 1)), int(np.clip(q[1], 0, alpha.shape[0] - 1))
+            inside += alpha[y, x] > 0.3
+        if inside < 3:
+            return '얼굴이 캐릭터 밖에서 잡힘'
+    return None
+
+
 def head_available():
     try:
         import head

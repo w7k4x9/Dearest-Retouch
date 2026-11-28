@@ -429,6 +429,7 @@ class Api:
                     nose_info = f'fixed:{n}' if mask is not None else 'none'
             head_info = None
             shoulders = None
+            widen_warn = None
             if fx.get('head') and float(fx.get('head_amt', 0)) > 0 and core.head_available():
                 import head, face
                 if 'L' not in c:
@@ -448,6 +449,7 @@ class Api:
                     al = c.get('alpha') if not head_info == 'done' else None
                     rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
                     shoulders = (winfo or {}).get('shoulders')
+                    widen_warn = (winfo or {}).get('warn')
             p = core.clean_params(params)
             out = rgb if core.is_identity(p) else core.grade(rgb, p)
             nose_only = mask
@@ -503,7 +505,7 @@ class Api:
                     _cv.circle(o8, q_, t_ * 3, (10, 132, 255), -1, _cv.LINE_AA)
                 out = o8.astype(np.float32) / 255
             after = _b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)))
-            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who)
+            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn)
         except Exception as e:
             _log_error('미리보기', e)
             return dict(error=str(e))
