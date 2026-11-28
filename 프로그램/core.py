@@ -1,0 +1,526 @@
+"""보정 엔진: 색감 보정(틴트/채도/톤) + 2배 AI 확대 + 대량 배치 처리.
+
+UI 없이도 쓸 수 있어요:
+    from core import Engine, PRESETS
+    eng = Engine(); eng.process_file(path, PRESETS['블루 뉴트럴'], upscale=True)
+"""
+import os, re, math, time, json, shutil, threading, queue
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np
+import cv2
+from PIL import Image, ImageFilter, PngImagePlugin
+
+cv2.setNumThreads(2)
+HERE = os.path.dirname(os.path.abspath(__file__))
+MODEL = os.path.join(HERE, 'models', 'upscale_x4.onnx')
+EXTS = ('.webp', '.png', '.jpg', '.jpeg')
+SKIP_DIRS = {'이전'}
+
+# ------------------------------------------------------------------ 프리셋
+# tint: 중간~밝은 톤에 얹는 색 (Lab 색상각, 세기)  /  shadow: 그림자에만 얹는 색
+# sat: 전체 채도, strong: 튀는 색(채도 높은 부분) 남기는 정도, knee: 어디부터 '튀는 색'으로 볼지
+# contrast / matte(블랙 띄우기) / hi_roll(하이라이트 눌러주기) / bright / mix(전체 보정 강도)
+BASE = dict(sat=0.90, strong=0.50, knee=12.0, contrast=0.97, matte=0.025, hi_roll=0.02, bright=0.0, mix=1.0)
+PRESETS = {
+    '블루 뉴트럴': dict(BASE, tint_hue=270.0, tint_amt=6.0,
+                    shadow_hue=math.degrees(math.atan2(-5.0, -1.25)) % 360, shadow_amt=math.hypot(5.0, 1.25)),
+    '옐로 뉴트럴': dict(BASE, tint_hue=95.0, tint_amt=5.0, shadow_hue=60.0, shadow_amt=1.5, hi_roll=0.025),
+    '핑크 뉴트럴': dict(BASE, tint_hue=345.0, tint_amt=5.0, shadow_hue=310.0, shadow_amt=3.0),
+    '보정 없음': dict(sat=1.0, strong=1.0, knee=12.0, contrast=1.0, matte=0.0, hi_roll=0.0, bright=0.0, mix=1.0,
+                   tint_hue=270.0, tint_amt=0.0, shadow_hue=270.0, shadow_amt=0.0),
+}
+PARAM_KEYS = list(PRESETS['블루 뉴트럴'].keys())
+
+
+def clean_params(p):
+    base = PRESETS['블루 뉴트럴']
+    return {k: float(p.get(k, base[k])) for k in PARAM_KEYS}
+
+
+def is_identity(p):
+    q = PRESETS['보정 없음']
+    return all(abs(p[k] - q[k]) < 1e-6 for k in PARAM_KEYS if k not in ('tint_hue', 'shadow_hue', 'knee'))
+
+
+# ------------------------------------------------------------------ 색감 보정
+def grade(rgb, p):
+    """rgb float32 0..1 (H,W,3) -> 보정본. 블루 뉴트럴 프리셋은 기존 쿨 뉴트럴과 같은 결과."""
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2Lab)
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    # 채도: knee 아래(피부·무채색)는 sat 배, 위(튀는 색)는 strong 기울기로 눌러줌
+    C = np.sqrt(a * a + b * b) + 1e-6
+    knee, keep, slope = p['knee'], p['sat'], p['strong']
+    Cn = np.where(C <= knee, C * keep, knee * keep + (C - knee) * slope * keep)
+    s = Cn / C
+    a2, b2 = a * s, b * s
+    # 틴트 (중간~밝은 톤)
+    w = np.clip(L / 60.0, 0, 1)
+    th = math.radians(p['tint_hue'])
+    a2 = a2 + p['tint_amt'] * math.cos(th) * w
+    b2 = b2 + p['tint_amt'] * math.sin(th) * w
+    # 톤
+    Ln = L / 100.0
+    Ln = 0.5 + (Ln - 0.5) * p['contrast']
+    if abs(p['bright']) > 1e-6:
+        Ln = np.clip(Ln, 0, 1) ** (2.0 ** (-p['bright']))
+    Ln = p['matte'] + Ln * (1 - p['matte'] - p['hi_roll'])
+    Ln = np.clip(Ln, 0, 1)
+    # 그림자 틴트
+    sh = (1 - Ln) ** 2
+    ts = math.radians(p['shadow_hue'])
+    a2 = a2 + p['shadow_amt'] * math.cos(ts) * sh
+    b2 = b2 + p['shadow_amt'] * math.sin(ts) * sh
+    out = cv2.cvtColor(np.dstack([Ln * 100, a2, b2]).astype(np.float32), cv2.COLOR_Lab2RGB)
+    out = np.clip(out, 0, 1)
+    if abs(p['mix'] - 1.0) > 1e-6:
+        out = np.clip(rgb + (out - rgb) * p['mix'], 0, 1)
+    return out
+
+
+def grade_pil(im, p):
+    alpha = im.getchannel('A') if im.mode == 'RGBA' else None
+    rgb = np.asarray(im.convert('RGB'), np.float32) / 255.0
+    out = Image.fromarray((grade(rgb, p) * 255 + 0.5).astype(np.uint8))
+    if alpha is not None:
+        out.putalpha(alpha)
+    return out
+
+
+# ------------------------------------------------------------------ 2배 확대
+class Upscaler:
+    """Real-ESRGAN animevideov3 (ONNX). GPU 는 DirectML(윈도우 어떤 그래픽카드든) → CUDA → CPU 순으로 시도."""
+    GRAIN_SIGMA = 1.2
+
+    def __init__(self, prefer_gpu=True):
+        import onnxruntime as ort
+        avail = ort.get_available_providers()
+        order = (['DmlExecutionProvider', 'CUDAExecutionProvider'] if prefer_gpu else []) + ['CPUExecutionProvider']
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self.sess, self.device = None, 'CPU'
+        for prov in order:
+            if prov not in avail:
+                continue
+            try:
+                if prov == 'DmlExecutionProvider':
+                    so.enable_mem_pattern = False
+                    so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+                self.sess = ort.InferenceSession(MODEL, so, providers=[prov])
+                self.device = {'DmlExecutionProvider': 'GPU (DirectML)', 'CUDAExecutionProvider': 'GPU (CUDA)'}.get(prov, 'CPU')
+                break
+            except Exception:
+                continue
+        if self.sess is None:
+            self.sess = ort.InferenceSession(MODEL, providers=['CPUExecutionProvider'])
+        self.tile = 640 if self.device != 'CPU' else 384
+        self.lock = threading.Lock()
+
+    def _sr4(self, rgb_u8):
+        """(H,W,3) uint8 -> (4H,4W,3) uint8. 모든 타일을 같은 크기로 잘라서 GPU 재컴파일을 막음."""
+        P, S = 16, 4
+        h, w = rgb_u8.shape[:2]
+        nx, ny = math.ceil(w / self.tile), math.ceil(h / self.tile)
+        tw, th = math.ceil(w / nx), math.ceil(h / ny)
+        x = rgb_u8.astype(np.float32) / 255.0
+        x = np.pad(x, ((P, P + ny * th - h), (P, P + nx * tw - w), (0, 0)), mode='reflect')
+        x = np.ascontiguousarray(x.transpose(2, 0, 1)[None])
+        out = np.empty((3, ny * th * S, nx * tw * S), np.float32)
+        for j in range(ny):
+            for i in range(nx):
+                t = x[:, :, j * th:j * th + th + 2 * P, i * tw:i * tw + tw + 2 * P]
+                with self.lock:
+                    o = self.sess.run(None, {'x': np.ascontiguousarray(t)})[0][0]
+                out[:, j * th * S:(j + 1) * th * S, i * tw * S:(i + 1) * tw * S] = o[:, P * S:(P + th) * S, P * S:(P + tw) * S]
+        out = out[:, :h * S, :w * S]
+        return (np.clip(out, 0, 1).transpose(1, 2, 0) * 255 + 0.5).astype(np.uint8)
+
+    def ai_part(self, im):
+        """GPU/CPU 무거운 부분: 4배 추론 결과(uint8)."""
+        return self._sr4(np.asarray(im.convert('RGB')))
+
+    def finish(self, im, ai4):
+        """가벼운 부분: 4배→2배 축소 + 원본 그레인(질감) 재주입 + 알파."""
+        w, h = im.size
+        rgb = im.convert('RGB')
+        ai = Image.fromarray(ai4).resize((w * 2, h * 2), Image.LANCZOS)
+        lz = rgb.resize((w * 2, h * 2), Image.LANCZOS)
+        f = lambda z: np.asarray(z, np.float32)
+        g = ImageFilter.GaussianBlur(self.GRAIN_SIGMA)
+        out = f(ai.filter(g)) + (f(lz) - f(lz.filter(g)))
+        res = Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8))
+        if im.mode == 'RGBA':
+            res.putalpha(im.getchannel('A').resize((w * 2, h * 2), Image.LANCZOS))
+        return res
+
+
+# ------------------------------------------------------------------ 파일 입출력
+def open_image(path):
+    im = Image.open(path)
+    im.load()
+    meta = {k: im.info[k] for k in ('exif', 'icc_profile') if k in im.info}
+    if path.lower().endswith('.png'):
+        meta['png_text'] = {k: v for k, v in getattr(im, 'text', {}).items()}
+    if im.mode not in ('RGB', 'RGBA'):
+        im = im.convert('RGBA' if 'A' in im.getbands() or 'transparency' in im.info else 'RGB')
+    return im, meta
+
+
+def save_image(im, dst, meta, fast=True):
+    ext = os.path.splitext(dst)[1].lower()
+    if ext == '.webp':
+        kw = dict(lossless=True, quality=25 if fast else 80, method=1 if fast else 4, exact=True)
+        for k in ('exif', 'icc_profile'):
+            if k in meta: kw[k] = meta[k]
+        im.save(dst, 'WEBP', **kw)
+    elif ext == '.png':
+        info = PngImagePlugin.PngInfo()
+        for k, v in meta.get('png_text', {}).items():
+            try: info.add_text(k, v)
+            except Exception: pass
+        kw = dict(pnginfo=info, compress_level=4 if fast else 6)
+        if 'icc_profile' in meta: kw['icc_profile'] = meta['icc_profile']
+        im.save(dst, 'PNG', **kw)
+    else:
+        kw = dict(quality=97, subsampling=0)
+        for k in ('exif', 'icc_profile'):
+            if k in meta: kw[k] = meta[k]
+        im.convert('RGB').save(dst, 'JPEG', **kw)
+
+
+def list_images(root, recursive=True):
+    """폴더 안 이미지 목록 (이전 폴더, *_보정 폴더는 건너뜀)."""
+    if os.path.isfile(root):
+        return [root] if root.lower().endswith(EXTS) else []
+    out = []
+    for r, ds, fs in os.walk(root):
+        ds[:] = sorted(d for d in ds if d not in SKIP_DIRS and not d.endswith('_보정') and not d.startswith('.'))
+        out += [os.path.join(r, f) for f in sorted(fs) if f.lower().endswith(EXTS) and not f.startswith('.')]
+        if not recursive:
+            break
+    return out
+
+
+VER_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
+
+
+def next_version(roots, recursive=True):
+    """선택한 폴더들의 '이전' 안에 있는 x.y.z 중 가장 높은 것 다음 버전. 없으면 1.0.0."""
+    best = None
+    seen = set()
+    for root in roots:
+        for f in list_images(root, recursive):
+            d = os.path.join(os.path.dirname(f), '이전')
+            if d in seen: continue
+            seen.add(d)
+            if os.path.isdir(d):
+                for n in os.listdir(d):
+                    m = VER_RE.match(n)
+                    if m:
+                        v = tuple(map(int, m.groups()))
+                        best = v if best is None or v > best else best
+    if best is None:
+        return '1.0.0'
+    return f'{best[0]}.{best[1] + 1}.0'
+
+
+def out_path_for(src, root, mode, out_dir=None):
+    if mode == 'inplace':
+        return src
+    if os.path.isfile(root):
+        base_dir, rel = os.path.dirname(root), os.path.basename(root)
+        target_root = out_dir or (base_dir.rstrip('\\/') + '_보정')
+    else:
+        rel = os.path.relpath(src, root)
+        target_root = os.path.join(out_dir, os.path.basename(root.rstrip('\\/'))) if out_dir else root.rstrip('\\/') + '_보정'
+    return os.path.join(target_root, rel)
+
+
+def _same_file(a, b):
+    try:
+        sa, sb = os.stat(a), os.stat(b)
+        return sa.st_size == sb.st_size and int(sa.st_mtime) == int(sb.st_mtime)
+    except OSError:
+        return False
+
+
+# ------------------------------------------------------------------ 코 광택
+_NOSE_ERR = None
+
+
+def nose_mod():
+    import nose
+    return nose
+
+
+def nose_available():
+    """mediapipe 가 설치돼 있어야 해요. 없으면 None 대신 이유 문자열."""
+    global _NOSE_ERR
+    try:
+        import face
+        if not os.path.exists(face.MODEL):
+            _NOSE_ERR = '얼굴 인식 모델 파일이 없어요'
+            return False
+        import mediapipe  # noqa
+        return True
+    except Exception as e:
+        _NOSE_ERR = f'얼굴 인식 부품이 없어요 ({e})'
+        return False
+
+
+# ------------------------------------------------------------------ 배치
+class Engine:
+    def __init__(self):
+        self._up = None
+        self._up_lock = threading.Lock()
+
+    def upscaler(self):
+        with self._up_lock:
+            if self._up is None:
+                self._up = Upscaler()
+            return self._up
+
+    def process_image(self, im, p, upscale=True, skip_w=2000):
+        up = None
+        if upscale and not (skip_w and im.size[0] >= skip_w):
+            u = self.upscaler()
+            im = u.finish(im, u.ai_part(im))
+            up = True
+        if not is_identity(p):
+            im = grade_pil(im, p)
+        return im, up
+
+    def run_batch(self, jobs, p, opts, on_progress, cancel):
+        """jobs: [(src, root)].  opts: upscale, skip_w, mode('new'|'inplace'), out_dir, version, fast.
+        on_progress(dict) 는 장마다 호출. cancel: threading.Event."""
+        p = clean_params(p)
+        upscale, skip_w = opts.get('upscale', True), opts.get('skip_w', 2000)
+        mode, version = opts.get('mode', 'new'), opts.get('version', '1.0.0')
+        fast = opts.get('fast', True)
+        do_grade = not is_identity(p)
+        do_nose = bool(opts.get('nose')) and nose_available()
+        n_amt, n_sens = float(opts.get('nose_amt', 1.0)), float(opts.get('nose_sens', 1.0))
+        do_head = bool(opts.get('head')) and float(opts.get('head_amt', 0)) > 0 and head_available()
+        h_amt = float(opts.get('head_amt', 0.08))
+        do_widen = bool(opts.get('widen')) and float(opts.get('widen_amt', 0)) > 0 and head_available()
+        w_amt = float(opts.get('widen_amt', 0.08))
+        colors = {k: v for k, v in (opts.get('colors') or {}).items() if v and (v.get('hair', {}).get('on') or v.get('eyes', {}).get('on')
+                  or any(cc.get('on', True) for cc in v.get('clothes') or []))}
+        do_color = bool(colors) and nose_available()
+        total = len(jobs)
+        stats = dict(done=0, skipped=0, failed=0, total=total, errors=[], t0=time.time(), current='', nose_fixed=0, nose_noface=0, noface_files=[], head_done=0, widen_done=0, recolored=0)
+        lock = threading.Lock()
+
+        def report(name, kind, err=None):
+            with lock:
+                stats[kind] += 1
+                if err: stats['errors'].append(f'{name}: {err}')
+                stats['current'] = name
+                n = stats['done'] + stats['skipped'] + stats['failed']
+                el = time.time() - stats['t0']
+                work = max(stats['done'], 1)
+                stats['eta'] = el / work * (total - n) if stats['done'] else None
+                on_progress(dict(stats, n=n, elapsed=el))
+
+        def already_done(src, dst):
+            if mode == 'inplace':
+                bk = os.path.join(os.path.dirname(src), '이전', version, os.path.basename(src))
+                return os.path.exists(bk) and not _same_file(src, bk)
+            return os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src)
+
+        def finish(src, dst, im, meta, ai4):
+            if cancel.is_set():
+                return
+            tmp = dst + '.보정중' + os.path.splitext(dst)[1]
+            try:
+                if ai4 is not None:
+                    im = self.upscaler().finish(im, ai4)
+                if do_grade:
+                    im = grade_pil(im, p)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                save_image(im, tmp, meta, fast)
+                if mode == 'inplace':
+                    bkd = os.path.join(os.path.dirname(src), '이전', version)
+                    os.makedirs(bkd, exist_ok=True)
+                    bk = os.path.join(bkd, os.path.basename(src))
+                    if not os.path.exists(bk):
+                        shutil.copy2(src, bk + '.tmp')
+                        os.replace(bk + '.tmp', bk)
+                os.replace(tmp, dst)
+                report(os.path.basename(src), 'done')
+            except Exception as e:
+                try:
+                    if os.path.exists(tmp): os.remove(tmp)
+                except Exception: pass
+                report(os.path.basename(src), 'failed', str(e))
+
+        ncpu = os.cpu_count() or 4
+        post = ThreadPoolExecutor(max_workers=max(2, min(6, ncpu // 2)))
+        load = ThreadPoolExecutor(max_workers=2)
+        inflight = threading.Semaphore(4)       # 메모리 보호: 동시에 처리 중인 장 수 제한
+        u = self.upscaler() if upscale else None
+
+        def loader(src):
+            im, meta = open_image(src)
+            L = 'auto'
+            prof = None
+            al = None
+            if do_color:
+                import recolor
+                who = recolor.character_of(src, list(colors))
+                prof = colors.get(who) if who else None
+            if do_nose or do_head or do_widen or prof:
+                import face
+                L = face.landmarks(im.convert('RGB'))
+            if prof is not None and L is not None:
+                import recolor, head as _hd
+                rgb0 = np.asarray(im.convert('RGB'), np.float32) / 255.0
+                need_alpha = ((prof.get('hair') or {}).get('on') or any(cc.get('on', True) for cc in prof.get('clothes') or [])) and head_available()
+                al = _hd.segment((rgb0 * 255 + 0.5).astype(np.uint8)) if need_alpha else None
+                if (prof.get('hair') or {}).get('on') and al is None:
+                    prof = dict(prof, hair=dict(prof['hair'], on=False))
+                rgb1, ms = recolor.apply_profile(rgb0, L, prof, al)
+                if ms:
+                    res = Image.fromarray((np.clip(rgb1, 0, 1) * 255 + 0.5).astype(np.uint8))
+                    if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
+                    im = res
+                    with lock: stats['recolored'] += 1
+            if do_nose:
+                im, stt = nose_mod().apply_pil(im, n_amt, n_sens, L)
+                with lock:
+                    if stt == 'fixed': stats['nose_fixed'] += 1
+                    elif stt == 'noface':
+                        stats['nose_noface'] += 1; stats['noface_files'].append(os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src)))
+            if do_head:
+                import head
+                im, stt = head.apply_pil(im, h_amt, L, al) if L is not None else (im, 'noface')
+                al = None   # 머리 모양이 바뀌었으니 다시 오려야 함
+                with lock:
+                    if stt == 'done': stats['head_done'] += 1
+                    elif not do_nose:
+                        stats['nose_noface'] += 1; stats['noface_files'].append(os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src)))
+            if do_widen and L is not None:
+                import head
+                im, stt = head.widen_pil(im, w_amt, L, al)
+                if stt == 'done':
+                    with lock: stats['widen_done'] += 1
+            return im, meta
+
+        pending = []
+        todo = []
+        for src, root in jobs:
+            dst = out_path_for(src, root, mode, opts.get('out_dir'))
+            if already_done(src, dst):
+                report(os.path.basename(src), 'skipped')
+            else:
+                todo.append((src, dst))
+        futs = [load.submit(loader, s) for s, _ in todo[:3]]
+        for idx, (src, dst) in enumerate(todo):
+            if cancel.is_set():
+                break
+            if idx + 3 < len(todo):
+                futs.append(load.submit(loader, todo[idx + 3][0]))
+            try:
+                im, meta = futs[idx].result()
+            except Exception as e:
+                report(os.path.basename(src), 'failed', f'열기 실패: {e}')
+                continue
+            ai4 = None
+            try:
+                if u is not None and not (skip_w and im.size[0] >= skip_w):
+                    ai4 = u.ai_part(im)
+            except Exception as e:
+                report(os.path.basename(src), 'failed', f'확대 실패: {e}')
+                continue
+            inflight.acquire()
+            fu = post.submit(finish, src, dst, im, meta, ai4)
+            fu.add_done_callback(lambda _f: inflight.release())
+            pending.append(fu)
+        for f in pending:
+            f.result()
+        post.shutdown(); load.shutdown(wait=False, cancel_futures=True)
+        stats['cancelled'] = cancel.is_set()
+        stats['elapsed'] = time.time() - stats['t0']
+        return stats
+
+
+# ------------------------------------------------------------------ 머리 줄이기
+def head_available():
+    try:
+        import head
+        return head.available() and nose_available()
+    except Exception:
+        return False
+
+
+# ------------------------------------------------------------------ 얼굴 중앙 자르기
+def face_box(L):
+    """얼굴 중심(cx, cy)과 얼굴 높이(이마~턱)"""
+    oval = L[[10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+              148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]]
+    cx = float((oval[:, 0].min() + oval[:, 0].max()) / 2)
+    cy = float((oval[:, 1].min() + oval[:, 1].max()) / 2)
+    fh = float(np.linalg.norm(L[10] - L[152]))
+    return dict(cx=cx, cy=cy, fh=fh)
+
+
+def auto_crop(W, H, face, FW, FH, mode='native', frac=0.5, vpos=0.5):
+    """반환 dict(cx, cy, s): s = 프레임 픽셀 / 이미지 픽셀. JS 쪽 같은 식과 맞춰야 해요."""
+    if face and mode == 'face':
+        s = frac * FH / max(face['fh'], 1)
+    else:
+        s = 1.0
+    s = max(s, FW / W, FH / H)
+    if face:
+        cx, cy = face['cx'], face['cy'] + (0.5 - vpos) * FH / s
+    else:
+        cx, cy = W / 2, H / 2
+    return clamp_crop(W, H, FW, FH, dict(cx=cx, cy=cy, s=s))
+
+
+def clamp_crop(W, H, FW, FH, c):
+    s = max(c['s'], FW / W, FH / H)
+    w, h = FW / s, FH / s
+    cx = min(max(c['cx'], w / 2), W - w / 2)
+    cy = min(max(c['cy'], h / 2), H - h / 2)
+    return dict(cx=cx, cy=cy, s=s)
+
+
+def do_crop(im, c, FW, FH):
+    w, h = FW / c['s'], FH / c['s']
+    box = (c['cx'] - w / 2, c['cy'] - h / 2, c['cx'] + w / 2, c['cy'] + h / 2)
+    if abs(c['s'] - 1) < 1e-6:
+        x0, y0 = int(round(box[0])), int(round(box[1]))
+        return im.crop((x0, y0, x0 + FW, y0 + FH))
+    return im.resize((FW, FH), Image.LANCZOS, box=box)
+
+
+# ------------------------------------------------------------------ 이름 정리
+NUM_TAIL = re.compile(r'(?:\s*[\(\[]\s*\d+\s*[\)\]])+$')
+
+
+def clean_name(fname):
+    stem, ext = os.path.splitext(fname)
+    return NUM_TAIL.sub('', stem).rstrip() + ext
+
+
+def rename_plan(files):
+    """반환 [{path, old, new, status}] status: ok | same | conflict | exists"""
+    plan = []
+    by_target = {}
+    for p in files:
+        d, f = os.path.split(p)
+        n = clean_name(f)
+        item = dict(path=p, dir=d, old=f, new=n, status='same' if n == f else 'ok')
+        plan.append(item)
+        if n != f:
+            by_target.setdefault(os.path.join(d, n).lower(), []).append(item)
+    olds = {p.lower() for p in files}
+    for tgt, items in by_target.items():
+        if len(items) > 1:
+            for it in items: it['status'] = 'conflict'
+        elif os.path.exists(tgt) and tgt not in olds:
+            items[0]['status'] = 'exists'
+        elif tgt in olds:
+            # 바꿀 이름의 파일이 이미 목록에 있음 (예: 원래 숫자 없는 파일이 같이 있음)
+            items[0]['status'] = 'exists'
+    return plan

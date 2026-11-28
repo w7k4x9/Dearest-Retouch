@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>보정 작업실</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Segoe UI Variable Text","Segoe UI","Malgun Gothic",sans-serif;
+  --accent:#007AFF; --accent-soft:rgba(0,122,255,.14);
+  --win:#F5F5F7; --sidebar:#E8E8EA; --panel:#F5F5F7; --canvas:#DCDCE0;
+  --line:rgba(0,0,0,.10); --line2:rgba(0,0,0,.06);
+  --text:#1D1D1F; --text2:#6E6E73; --text3:#A1A1A6;
+  --ctl:#FFFFFF; --ctl-line:rgba(0,0,0,.12); --seg:#E3E3E6; --track:#D1D1D6;
+  --hover:rgba(0,0,0,.05); --shadow:0 0.5px 1px rgba(0,0,0,.18),0 1px 2px rgba(0,0,0,.06);
+  --sheet:#FBFBFD; --scrim:rgba(0,0,0,.18);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --accent:#0A84FF; --accent-soft:rgba(10,132,255,.22);
+    --win:#232325; --sidebar:#2B2B2E; --panel:#242426; --canvas:#161618;
+    --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.06);
+    --text:#F5F5F7; --text2:#A1A1A6; --text3:#6E6E73;
+    --ctl:#3A3A3D; --ctl-line:rgba(255,255,255,.10); --seg:#38383B; --track:#48484C;
+    --hover:rgba(255,255,255,.06); --shadow:0 0.5px 1px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.3);
+    --sheet:#2C2C2F; --scrim:rgba(0,0,0,.35);
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{font:13px/1.35 var(--font);color:var(--text);background:var(--win);-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
+button,input{font:inherit;color:inherit}
+svg{display:block}
+.app{display:grid;grid-template-columns:236px 1fr 304px;height:100vh}
+
+/* ---------- sidebar ---------- */
+.sidebar{background:var(--sidebar);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.sb-top{height:52px;flex:none;display:flex;align-items:center;padding:0 16px}
+.lights{display:flex;gap:8px}
+.light{width:12px;height:12px;border-radius:50%;border:0;position:relative;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+.light.c{background:#FF5F57}.light.m{background:#FEBC2E}.light.x{background:#28C840}
+.light::after{content:"";position:absolute;inset:0;display:grid;place-items:center;font-size:9px;line-height:12px;font-weight:700;color:rgba(0,0,0,.55);opacity:0;text-align:center}
+.lights:hover .light::after{opacity:1}
+.light.c::after{content:"×"}.light.m::after{content:"−"}.light.x::after{content:"+"}
+.sb-scroll{flex:1;overflow:auto;padding:4px 10px 10px}
+.sb-h{font-size:11px;font-weight:600;color:var(--text3);padding:12px 8px 6px;letter-spacing:.02em}
+.src{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:7px;position:relative}
+.src:hover{background:var(--hover)}
+.src.sel{background:var(--accent-soft)}
+.src .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src .ct{color:var(--text2);font-variant-numeric:tabular-nums;font-size:12px}
+.src .rm{display:none;width:18px;height:18px;border-radius:50%;border:0;background:var(--text3);color:var(--sidebar);font-size:12px;line-height:18px;text-align:center}
+.src:hover .rm{display:block}.src:hover .ct{display:none}
+.src .ic{color:var(--accent);flex:none}
+.src.off .nm,.src.off .ic{opacity:.4}
+.chk{appearance:none;width:14px;height:14px;border-radius:4px;background:var(--ctl);box-shadow:var(--shadow);flex:none;display:grid;place-items:center}
+.chk:checked{background:var(--accent)}
+.chk:checked::after{content:"";width:7px;height:4px;border-left:1.8px solid #fff;border-bottom:1.8px solid #fff;transform:translateY(-1px) rotate(-45deg)}
+.linkbtn{border:0;background:none;color:var(--accent);padding:6px 8px;border-radius:6px;display:flex;align-items:center;gap:6px}
+.linkbtn:hover{background:var(--hover)}
+.sb-foot{border-top:1px solid var(--line);padding:12px 16px 14px;display:flex;flex-direction:column;gap:10px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.muted{color:var(--text2)} .small{font-size:11.5px} .tiny{font-size:11px;color:var(--text3)}
+
+/* ---------- switch / segmented / buttons ---------- */
+.sw{appearance:none;width:30px;height:18px;border-radius:9px;background:var(--track);position:relative;transition:background .18s;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .18s}
+.sw:checked{background:var(--accent)} .sw:checked::after{transform:translateX(12px)}
+.seg{display:inline-flex;background:var(--seg);border-radius:7px;padding:2px;gap:2px}
+.seg button{border:0;background:none;padding:3px 11px;border-radius:5px;font-size:12px;color:var(--text);white-space:nowrap}
+.seg button.on{background:var(--ctl);box-shadow:var(--shadow);font-weight:500}
+.seg.full{display:flex}.seg.full button{flex:1}
+.btn{border:0;background:var(--ctl);box-shadow:var(--shadow);border-radius:6px;padding:4px 12px;font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
+.btn:active{filter:brightness(.95)}
+.btn.primary{background:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.btn.big{height:34px;width:100%;justify-content:center;font-size:13.5px;font-weight:600;border-radius:8px}
+.btn:disabled{opacity:.45}
+.iconbtn{border:0;background:none;width:28px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--text2)}
+.iconbtn:hover{background:var(--hover);color:var(--text)}
+.field{background:var(--ctl);border:0;box-shadow:var(--shadow);border-radius:6px;padding:4px 8px;font-size:12.5px;width:100%;outline:none;user-select:text}
+.field:focus{box-shadow:0 0 0 3px var(--accent-soft),0 0 0 1px var(--accent)}
+
+/* ---------- center ---------- */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--win)}
+.toolbar{height:52px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px 0 18px;border-bottom:1px solid var(--line)}
+.ttl{flex:1;min-width:0}
+.ttl b{font-size:13.5px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttl span{font-size:11.5px;color:var(--text2)}
+.stage{flex:1;min-height:0;position:relative;background:var(--canvas);display:grid;place-items:center;overflow:hidden}
+.view{position:absolute;inset:18px;display:grid;place-items:center}
+.pic{position:relative;max-width:100%;max-height:100%;line-height:0}
+.pic img{max-width:100%;max-height:calc(100vh - 52px - 96px - 36px);object-fit:contain;display:block;border-radius:3px;box-shadow:0 2px 12px rgba(0,0,0,.18)}
+.pic .b{position:absolute;inset:0;width:100%;height:100%}
+.divider{position:absolute;top:0;bottom:0;width:0;cursor:ew-resize}
+.divider::before{content:"";position:absolute;top:0;bottom:0;left:-.75px;width:1.5px;background:#fff;box-shadow:0 0 4px rgba(0,0,0,.35)}
+.knob{position:absolute;top:50%;left:-15px;width:30px;height:30px;margin-top:-15px;border-radius:50%;background:rgba(255,255,255,.95);box-shadow:0 1px 6px rgba(0,0,0,.3);display:grid;place-items:center;color:#555}
+.divider .hit{position:absolute;top:0;bottom:0;left:-12px;width:24px}
+.tag{position:absolute;top:10px;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;color:#fff;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);line-height:16px;pointer-events:none}
+.tag.l{left:10px}.tag.r{right:10px}
+.side2{display:grid;grid-template-columns:1fr 1fr;gap:14px;width:100%;height:100%;align-items:center}
+.side2 .pic img{max-height:calc(100vh - 52px - 96px - 36px)}
+.side2 figure{position:relative;display:grid;place-items:center;min-width:0;height:100%}
+.side2 .pic img{max-width:100%;max-height:calc(100vh - 52px - 96px - 36px);object-fit:contain}
+.spin{position:absolute;right:16px;bottom:12px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:sp .7s linear infinite;opacity:0;transition:opacity .2s}
+.spin.on{opacity:1}
+@keyframes sp{to{transform:rotate(360deg)}}
+.strip{height:96px;flex:none;border-top:1px solid var(--line);display:flex;gap:6px;padding:10px 12px;overflow-x:auto;overflow-y:hidden;background:var(--panel)}
+.strip::-webkit-scrollbar{height:8px}.strip::-webkit-scrollbar-thumb{background:var(--track);border-radius:4px;border:2px solid var(--panel)}
+.th{flex:none;width:110px;height:75px;border-radius:6px;background:var(--seg);background-size:cover;background-position:center;position:relative;outline:2px solid transparent;outline-offset:1px}
+.th.sel{outline-color:var(--accent)}
+.th:hover:not(.sel){outline-color:var(--track)}
+.empty{position:absolute;inset:28px;border:2px dashed var(--track);border-radius:14px;display:grid;place-items:center;text-align:center;color:var(--text2)}
+.empty h2{font-size:17px;font-weight:600;color:var(--text);margin:14px 0 6px}
+.empty .acts{display:flex;gap:8px;justify-content:center;margin-top:16px}
+.drop-ov{position:fixed;inset:0;background:var(--accent-soft);border:3px solid var(--accent);border-radius:10px;display:none;place-items:center;z-index:50;pointer-events:none}
+.drop-ov.on{display:grid}
+.drop-ov div{background:var(--sheet);padding:14px 22px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-weight:600}
+
+/* ---------- inspector ---------- */
+.insp{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.insp-top{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 18px;border-bottom:1px solid var(--line)}
+.insp-top b{font-size:13.5px;font-weight:600}
+.insp-body{flex:1;overflow-y:auto;padding:4px 0 16px}
+.insp-body::-webkit-scrollbar{width:8px}.insp-body::-webkit-scrollbar-thumb{background:var(--track);border-radius:4px;border:2px solid var(--panel)}
+.sec{border-bottom:1px solid var(--line2);padding:4px 18px 12px}
+.sec-h{display:flex;align-items:center;gap:6px;height:34px;font-weight:600;font-size:12.5px}
+.sec-h .chev{transition:transform .15s;color:var(--text3)}
+.sec.closed .chev{transform:rotate(-90deg)}
+.sec.closed .sec-b{display:none}
+.sec-h .rt{margin-left:auto;font-weight:400}
+.presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pt{position:relative;border-radius:8px;padding:0;border:0;background:none;text-align:left}
+.pt .im{height:62px;border-radius:7px;background:var(--seg);background-size:cover;background-position:center 30%;outline:2px solid transparent;outline-offset:1px}
+.pt.on .im{outline-color:var(--accent)}
+.pt .nm{display:block;font-size:11.5px;margin-top:4px;color:var(--text2);text-align:center}
+.pt.on .nm{color:var(--text);font-weight:600}
+.pt .x{position:absolute;top:-5px;right:-5px;width:17px;height:17px;border-radius:50%;border:0;background:var(--text2);color:var(--panel);font-size:11px;line-height:17px;display:none}
+.pt:hover .x{display:block}
+.modrow{display:flex;align-items:center;justify-content:space-between;margin-top:10px;font-size:12px}
+.sl{padding:5px 0}
+.sl .lb{display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;font-size:12px}
+.sl .lb .v{color:var(--text2);font-variant-numeric:tabular-nums;font-size:11.5px;min-width:40px;text-align:right}
+.sl.changed .lb .v{color:var(--accent)}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;background:transparent;display:block}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent) 0 var(--p,50%),var(--track) var(--p,50%) 100%)}
+input[type=range].hue::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--grad)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;margin-top:-7px;box-shadow:0 0 0 .5px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.3)}
+input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,#fff);box-shadow:0 0 0 2px #fff,0 1px 4px rgba(0,0,0,.35)}
+.dots{display:flex;gap:6px;align-items:center}
+.dot{width:16px;height:16px;border-radius:50%;border:0;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.2)}
+.dot.on{box-shadow:0 0 0 2px var(--panel),0 0 0 3.5px var(--accent)}
+.sub{font-size:11.5px;color:var(--text2);margin:6px 0 2px}
+.opt{display:flex;align-items:center;justify-content:space-between;padding:6px 0;gap:10px}
+.cbrow{display:flex;align-items:center;gap:8px;padding:4px 0 2px;font-size:12px;color:var(--text2)}
+.note{font-size:11.5px;color:var(--text2);line-height:1.45;margin-top:8px}
+.note code{font-family:inherit;background:var(--seg);padding:0 5px;border-radius:4px;color:var(--text)}
+.insp-foot{flex:none;padding:12px 18px 14px;border-top:1px solid var(--line);background:var(--panel)}
+.insp-foot .tiny{text-align:center;margin-top:7px}
+
+/* ---------- modes ---------- */
+.pane{display:flex;flex-direction:column;flex:1;min-height:0}
+.pane[hidden]{display:none}
+.modeseg{margin-right:auto}
+.cropwrap{position:absolute;inset:18px;display:grid;place-items:center}
+.cropbox{position:relative;overflow:hidden;border-radius:3px;box-shadow:0 2px 12px rgba(0,0,0,.18);line-height:0}
+.cropbox img{display:block;pointer-events:none}
+.cframe{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.52);outline:1.5px solid #fff;cursor:move}
+.cframe::before,.cframe::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(90deg,transparent calc(33.33% - .5px),rgba(255,255,255,.35) 0 calc(33.33% + .5px),transparent 0 calc(66.66% - .5px),rgba(255,255,255,.35) 0 calc(66.66% + .5px),transparent 0)}
+.cframe::after{background:linear-gradient(180deg,transparent calc(33.33% - .5px),rgba(255,255,255,.35) 0 calc(33.33% + .5px),transparent 0 calc(66.66% - .5px),rgba(255,255,255,.35) 0 calc(66.66% + .5px),transparent 0)}
+.cdot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 3px rgba(0,0,0,.5);pointer-events:none}
+.cinfo{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:3px 10px;border-radius:10px;font-size:11.5px;color:#fff;background:rgba(0,0,0,.5);backdrop-filter:blur(8px);line-height:16px;white-space:nowrap}
+.th.adj::after{content:"";position:absolute;right:5px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1.5px #fff}
+.namelist{position:absolute;inset:0;overflow:auto;background:var(--panel);display:none}
+.namelist.on{display:block}
+.nl-h{position:sticky;top:0;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 18px;font-size:12px;color:var(--text2);display:flex;gap:16px;z-index:1}
+.nl-h b{color:var(--text);font-variant-numeric:tabular-nums}
+.nl-r{display:grid;grid-template-columns:1fr 20px 1fr 76px;gap:8px;align-items:center;padding:5px 18px;font-size:12.5px;border-bottom:1px solid var(--line2)}
+.nl-r:nth-child(even){background:var(--hover)}
+.nl-r .o,.nl-r .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl-r .o{color:var(--text2)} .nl-r.same .n{color:var(--text3)}
+.nl-r .ar{color:var(--text3);text-align:center}
+.pill{font-size:11px;padding:1px 8px;border-radius:9px;text-align:center;background:var(--seg);color:var(--text2)}
+.pill.ok{background:var(--accent-soft);color:var(--accent)} .pill.bad{background:rgba(255,59,48,.14);color:#d70015}
+.nl-dir{padding:8px 18px 4px;font-size:11px;font-weight:600;color:var(--text3)}
+.numf{width:74px;text-align:center}
+
+/* ---------- 캐릭터 색 ---------- */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.chip{border:0;background:var(--seg);border-radius:12px;padding:3px 10px;font-size:12px;display:inline-flex;align-items:center;gap:5px}
+.chip.on{background:var(--accent);color:#fff}
+.chip .cd{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.chip.on .cd{background:#fff}
+.colorpick{display:flex;align-items:center;gap:6px}
+.colorpick input[type=color]{-webkit-appearance:none;appearance:none;width:26px;height:22px;border:0;border-radius:6px;padding:0;background:none;box-shadow:var(--shadow);cursor:pointer}
+.colorpick input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.colorpick input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
+.hexf{width:78px;font-variant-numeric:tabular-nums}
+.sdot{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25);display:inline-block}
+.picking, .picking *{cursor:crosshair !important}
+.subhead{font-size:12px;font-weight:600;margin:10px 0 2px}
+.crule{background:var(--hover);border-radius:8px;padding:6px 8px 2px;margin:6px 0}
+.crule.off{opacity:.5}
+.crule .top{display:flex;align-items:center;gap:6px}
+.crule .arr{color:var(--text3)}
+.crule .x{margin-left:auto;border:0;background:none;color:var(--text3);font-size:15px;width:20px}
+.crule .x:hover{color:var(--text)}
+
+/* ---------- sheets ---------- */
+.scrim{position:fixed;inset:0;background:var(--scrim);display:none;z-index:40}
+.scrim.on{display:block}
+.sheet{position:fixed;left:50%;top:0;transform:translate(-50%,-110%);visibility:hidden;width:420px;background:var(--sheet);border-radius:0 0 12px 12px;box-shadow:0 12px 40px rgba(0,0,0,.28),0 0 0 .5px var(--line);padding:20px 22px 18px;z-index:41;transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s .28s}
+.sheet.on{transform:translate(-50%,0);visibility:visible;transition:transform .28s cubic-bezier(.2,.8,.2,1)}
+.sheet h3{font-size:14px;font-weight:600;margin-bottom:4px}
+.sheet .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin:14px 0 8px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:3px;transition:width .3s}
+.stats{display:flex;gap:14px;font-size:12px;color:var(--text2);margin-top:8px}
+.stats b{color:var(--text);font-variant-numeric:tabular-nums;font-weight:600}
+.cur{font-size:11.5px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+.errs{max-height:120px;overflow:auto;font-size:11px;color:#d70015;margin-top:10px;user-select:text;background:var(--seg);border-radius:6px;padding:6px 8px;display:none}
+.grip{position:fixed;z-index:60}
+.verrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.uppill{border:0;background:var(--accent);color:#fff;border-radius:10px;padding:2px 9px;font-size:11px;font-weight:600;display:none}
+.uppill.on{display:inline-block}
+.upnotes{margin:10px 0 0 16px;font-size:12px;color:var(--text2);line-height:1.6}
+.grip.r{top:0;right:0;width:5px;bottom:14px;cursor:ew-resize}
+.grip.b{left:0;bottom:0;height:5px;right:14px;cursor:ns-resize}
+.grip.rb{right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 사이드바 -->
+  <aside class="sidebar">
+    <div class="sb-top pywebview-drag-region">
+      <div class="lights">
+        <button class="light c" onclick="closeWin()" title="닫기"></button>
+        <button class="light m" onclick="api('win_min')" title="최소화"></button>
+        <button class="light x" onclick="api('win_max')" title="확대"></button>
+      </div>
+    </div>
+    <div class="sb-scroll">
+      <div class="sb-h">폴더</div>
+      <div id="srcList"></div>
+      <button class="linkbtn" onclick="addFolder()">
+        <svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>폴더 추가</button>
+      <button class="linkbtn" onclick="addFiles()" style="color:var(--text2)">
+        <svg width="14" height="14" viewBox="0 0 14 14"><rect x="2.5" y="1.5" width="9" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>파일 추가</button>
+    </div>
+    <div class="sb-foot">
+      <div class="row"><span>하위 폴더 포함</span><input type="checkbox" class="sw" id="recursive" checked onchange="onRecursive()"></div>
+      <div class="row small"><span class="muted">처리할 이미지</span><b id="totalCount">0장</b></div>
+      <div class="tiny" id="deviceInfo">확대 장치 확인 중…</div>
+      <div class="verrow"><span class="tiny" id="verInfo"></span><button class="uppill" id="upPill" onclick="openUpdate()">업데이트</button></div>
+    </div>
+  </aside>
+
+  <!-- 가운데 -->
+  <main class="center">
+    <div class="toolbar pywebview-drag-region" ondblclick="if(event.target===this||event.target.closest('.ttl'))api('win_max')">
+      <div class="ttl"><b id="ttlName">보정 작업실</b><span id="ttlSub">폴더를 추가해 주세요</span></div>
+      <div class="seg" id="tabSeg"><button data-t="fix" class="on">보정</button><button data-t="crop">자르기</button><button data-t="name">이름 정리</button></div>
+      <div class="seg" id="viewSeg">
+        <button data-v="split" class="on">분할</button><button data-v="side">나란히</button><button data-v="after">보정본</button>
+      </div>
+    </div>
+    <div class="stage" id="stage">
+      <div class="empty" id="empty">
+        <div>
+          <svg width="56" height="56" viewBox="0 0 56 56" style="margin:auto;color:var(--text3)"><path d="M6 16a4 4 0 0 1 4-4h11l4 5h21a4 4 0 0 1 4 4v21a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M28 24v14M21 31h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+          <h2>폴더를 여기로 끌어다 놓으세요</h2>
+          <div>여러 폴더를 한 번에 넣어도 돼요. 하위 폴더까지 같이 들어가요.</div>
+          <div class="acts"><button class="btn primary" onclick="addFolder()">폴더 선택…</button><button class="btn" onclick="addFiles()">파일 선택…</button></div>
+        </div>
+      </div>
+      <div class="view" id="view" style="display:none"></div>
+      <div class="cropwrap" id="cropView" style="display:none"></div>
+      <div class="namelist" id="nameList"></div>
+      <div class="spin" id="spin"></div>
+    </div>
+    <div class="strip" id="strip"></div>
+  </main>
+
+  <!-- 인스펙터 -->
+  <aside class="insp">
+    <div class="pane" id="paneFix">
+    <div class="insp-top pywebview-drag-region"><b>조정</b>
+      <button class="btn" onclick="resetToPreset()" title="선택한 프리셋 값으로 되돌리기">
+        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.2 4.5A4 4 0 1 1 2 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M1.5 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>되돌리기</button>
+    </div>
+    <div class="insp-body" id="inspBody">
+      <section class="sec" id="secPreset">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>프리셋</div>
+        <div class="sec-b">
+          <div class="presets" id="presetGrid"></div>
+          <div class="modrow" id="modRow" style="display:none"><span class="muted"><span id="modName"></span> · 수정됨</span><button class="btn" onclick="openSave()">프리셋으로 저장…</button></div>
+        </div>
+      </section>
+      <section class="sec">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>색감</div>
+        <div class="sec-b">
+          <div class="sl" data-k="tint_hue"><div class="lb"><span>틴트 색</span><div class="dots" id="tintDots"></div></div><input type="range" class="hue" min="0" max="360" step="1"></div>
+          <div class="sl" data-k="tint_amt"><div class="lb"><span>틴트 세기</span><span class="v"></span></div><input type="range" min="0" max="15" step="0.1"></div>
+          <div class="sl" data-k="shadow_hue"><div class="lb"><span>그림자 색</span><span class="v"></span></div><input type="range" class="hue" min="0" max="360" step="1"></div>
+          <div class="sl" data-k="shadow_amt"><div class="lb"><span>그림자 세기</span><span class="v"></span></div><input type="range" min="0" max="12" step="0.1"></div>
+        </div>
+      </section>
+      <section class="sec">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>채도</div>
+        <div class="sec-b">
+          <div class="sl" data-k="sat"><div class="lb"><span>전체 채도</span><span class="v"></span></div><input type="range" min="0.5" max="1.2" step="0.01"></div>
+          <div class="sl" data-k="strong"><div class="lb"><span>튀는 색 남기기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
+        </div>
+      </section>
+      <section class="sec">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>톤</div>
+        <div class="sec-b">
+          <div class="sl" data-k="bright"><div class="lb"><span>밝기</span><span class="v"></span></div><input type="range" min="-0.5" max="0.5" step="0.01"></div>
+          <div class="sl" data-k="contrast"><div class="lb"><span>대비</span><span class="v"></span></div><input type="range" min="0.8" max="1.25" step="0.01"></div>
+          <div class="sl" data-k="matte"><div class="lb"><span>블랙 띄우기</span><span class="v"></span></div><input type="range" min="0" max="0.1" step="0.001"></div>
+          <div class="sl" data-k="hi_roll"><div class="lb"><span>하이라이트 누르기</span><span class="v"></span></div><input type="range" min="0" max="0.1" step="0.001"></div>
+          <div class="sl" data-k="mix" style="margin-top:6px"><div class="lb"><span><b style="font-weight:600">보정 강도</b></span><span class="v"></span></div><input type="range" min="0" max="1.5" step="0.01"></div>
+        </div>
+      </section>
+      <section class="sec" id="secColor">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>캐릭터 색</div>
+        <div class="sec-b">
+          <div class="chips" id="charChips"></div>
+          <div class="note" id="whoNote" style="margin-top:0"></div>
+          <div id="colorEditor">
+            <div class="opt"><span class="subhead" style="margin:0">머리색</span><input type="checkbox" class="sw" id="hairOn"></div>
+            <div id="hairOpts">
+              <div class="row" style="padding:3px 0"><span>바꿀 색</span><span class="colorpick"><input type="color" id="hairColor"><input class="field hexf" id="hairHex"></span></div>
+              <div class="seg full" id="hairModeSeg" style="margin:6px 0"><button data-v="pick">고른 색만</button><button data-v="all">머리 전체</button></div>
+              <div id="pickRow">
+                <div class="row" style="padding:3px 0"><span>원래 머리색</span><span class="colorpick"><span class="sdot" id="srcDot"></span><button class="btn" onclick="startPick()">이미지에서 고르기</button></span></div>
+                <div class="sl cc" data-c="hair.src_tol"><div class="lb"><span>고른 색 범위</span><span class="v"></span></div><input type="range" min="10" max="70" step="1"></div>
+              </div>
+              <div class="sl cc" data-c="hair.strength"><div class="lb"><span>세기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
+            </div>
+            <div class="opt" style="margin-top:4px"><span class="subhead" style="margin:0">눈 색</span><input type="checkbox" class="sw" id="eyesOn"></div>
+            <div id="eyesOpts">
+              <div class="row" style="padding:3px 0"><span>바꿀 색</span><span class="colorpick"><input type="color" id="eyesColor"><input class="field hexf" id="eyesHex"></span></div>
+              <div class="sl cc" data-c="eyes.strength"><div class="lb"><span>세기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
+            </div>
+            <div class="opt" style="margin-top:4px"><span class="subhead" style="margin:0">옷 색</span><button class="btn" onclick="startPick('cloth')">＋ 이미지에서 옷 고르기</button></div>
+            <div id="clothList"></div>
+            <div style="margin-top:6px"><button class="linkbtn" style="padding:2px 0;color:var(--text2)" onclick="delChar()">이 캐릭터 설정 지우기</button></div>
+          </div>
+          <div class="note">파일 이름이 <code>노아_…</code>로 시작하거나 <code>노아</code> 폴더 안에 있으면 노아 설정이 들어가요. 바뀐 곳은 아래 ‘지운 곳 표시’를 켜면 빨갛게 보여요.</div>
+        </div>
+      </section>
+      <section class="sec" id="secFace">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>얼굴·몸</div>
+        <div class="sec-b">
+          <div class="opt"><span>코 광택 지우기</span><input type="checkbox" class="sw" id="nose" onchange="onFx()"></div>
+          <div id="noseOpts">
+            <div class="fx sl" data-f="nose_amt"><div class="lb"><span>지우는 세기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
+            <div class="fx sl" data-f="nose_sens"><div class="lb"><span>찾는 민감도</span><span class="v"></span></div><input type="range" min="0.6" max="1.6" step="0.01"></div>
+            <label class="cbrow"><input type="checkbox" class="chk" id="showMask" checked onchange="onFx()">고친 곳 빨갛게 표시 (미리보기만)</label>
+            <div class="note" id="noseStatus"></div>
+          </div>
+          <div class="opt" style="margin-top:6px"><span>머리 작게</span><input type="checkbox" class="sw" id="head" onchange="onFx()"></div>
+          <div id="headOpts">
+            <div class="fx sl" data-f="head_amt"><div class="lb"><span>줄이는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.2" step="0.005"></div>
+            <div class="note" id="headStatus">머리를 오려서 줄이고, 드러난 배경은 AI가 새로 채워요. 미리보기는 한 번에 몇 초 걸려요.</div>
+          </div>
+          <div class="opt" style="margin-top:6px"><span>어깨 넓히기 (가로)</span><input type="checkbox" class="sw" id="widen" onchange="onFx()"></div>
+          <div id="widenOpts">
+            <div class="fx sl" data-f="widen_amt"><div class="lb"><span>넓히는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.25" step="0.005"></div>
+            <div class="note">목 아래 몸을 가로로 넓혀요. 얼굴·머리는 그대로예요.</div>
+          </div>
+        </div>
+      </section>
+      <section class="sec">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>출력</div>
+        <div class="sec-b">
+          <div class="opt"><span>2배 확대 (AI)</span><input type="checkbox" class="sw" id="upscale" checked onchange="saveLast()"></div>
+          <label class="cbrow"><input type="checkbox" class="chk" id="skipBig" checked onchange="saveLast()">가로 2000px 이상은 확대 건너뛰기</label>
+          <div class="sub" style="margin-top:12px">저장 방식</div>
+          <div class="seg full" id="modeSeg"><button data-v="new" class="on">새 폴더에</button><button data-v="inplace">원본 덮어쓰기</button></div>
+          <div id="modeNew" class="note">각 폴더 옆에 <code id="outEx">폴더명_보정</code> 폴더를 만들어서 같은 구조로 저장해요. 원본은 그대로예요.
+            <div style="margin-top:6px"><button class="linkbtn" style="padding:2px 0" onclick="pickOut()">다른 위치에 저장…</button><span id="outDirLbl" class="tiny"></span></div></div>
+          <div id="modeIn" class="note" style="display:none">
+            <div class="row" style="margin-bottom:6px"><span style="color:var(--text)">백업 버전</span><input class="field" id="version" style="width:110px;text-align:right" value="1.0.0" onchange="saveLast()"></div>
+            덮어쓰기 전에 원본을 각 폴더의 <code>이전\<span id="verEx">1.0.0</span></code>에 복사해 둬요. 도중에 멈춰도 같은 버전으로 다시 누르면 남은 것만 이어서 해요.</div>
+        </div>
+      </section>
+    </div>
+    <div class="insp-foot">
+      <button class="btn primary big" id="runBtn" disabled onclick="startRun()">처리하기</button>
+      <div class="tiny" id="runHint">스페이스를 누르고 있으면 원본을 볼 수 있어요</div>
+    </div>
+    </div>
+
+    <div class="pane" id="paneCrop" hidden>
+      <div class="insp-top pywebview-drag-region"><b>자르기</b><button class="btn" onclick="cropReset()">이 장 자동으로</button></div>
+      <div class="insp-body">
+        <section class="sec"><div class="sec-h">프레임</div><div class="sec-b">
+          <div class="row" style="justify-content:flex-start;gap:8px"><input class="field numf" id="fw" value="1216"><span class="muted">×</span><input class="field numf" id="fh" value="658"><span class="tiny">px</span></div>
+        </div></section>
+        <section class="sec"><div class="sec-h">자동 배치 (전체)</div><div class="sec-b">
+          <div class="sub">크기</div>
+          <div class="seg full" id="cmodeSeg"><button data-v="native" class="on">원본 크기 그대로</button><button data-v="face">얼굴 크기 맞춤</button></div>
+          <div class="sl cs" data-c="frac" id="fracRow" style="margin-top:8px"><div class="lb"><span>얼굴 높이 (프레임 대비)</span><span class="v"></span></div><input type="range" min="0.2" max="0.95" step="0.01"></div>
+          <div class="sl cs" data-c="vpos"><div class="lb"><span>얼굴 세로 위치</span><span class="v"></span></div><input type="range" min="0.25" max="0.75" step="0.01"></div>
+          <div class="note">얼굴(이마~턱) 가운데를 프레임 가운데에 맞춰요. 이미지 밖으로 나가면 안쪽으로 밀어서 빈 곳이 안 생기게 해요.</div>
+        </div></section>
+        <section class="sec"><div class="sec-h">이 장</div><div class="sec-b">
+          <div class="sl" id="zoomRow"><div class="lb"><span>배율</span><span class="v" id="zoomV"></span></div><input type="range" id="zoom" min="0.3" max="2" step="0.005"></div>
+          <div class="note" id="cropStatus"></div>
+          <div class="note">프레임을 끌어서 옮기고, 휠로 크기를 바꿔요. 손댄 장은 아래 목록에 파란 점이 생겨요.
+            <div style="margin-top:6px"><button class="linkbtn" style="padding:2px 0" onclick="cropClearAll()">손댄 것 전부 자동으로 되돌리기</button></div></div>
+        </div></section>
+        <section class="sec"><div class="sec-h">저장</div><div class="sec-b">
+          <div class="note" style="margin-top:0">원본 옆 <code id="cropOutEx">폴더_1216x658</code> 폴더에 같은 구조로 새로 저장해요. 원본(2배 이미지)은 그대로예요.</div>
+        </div></section>
+      </div>
+      <div class="insp-foot"><button class="btn primary big" id="cropBtn" disabled onclick="startCrop()">자르기</button>
+        <div class="tiny">← → 로 다음 장</div></div>
+    </div>
+
+    <div class="pane" id="paneName" hidden>
+      <div class="insp-top pywebview-drag-region"><b>이름 정리</b></div>
+      <div class="insp-body">
+        <section class="sec"><div class="sec-b" style="padding-top:12px">
+          <div class="note" style="margin-top:0">파일 이름 끝의 <code>(12)</code>, <code>[2]</code> 같은 번호를 지워요.<br>
+            예: <code>노이_실내 기쁨 (10)</code> → <code>노이_실내 기쁨</code></div>
+          <div class="note">지우면 이름이 겹치는 파일, 이미 같은 이름이 있는 파일은 건드리지 않고 표시만 해요.</div>
+          <div class="note">왼쪽에서 체크된 폴더 전체가 대상이에요. 바꾼 기록은 남아서 되돌릴 수 있어요.</div>
+        </div></section>
+      </div>
+      <div class="insp-foot"><button class="btn primary big" id="nameBtn" disabled onclick="applyRename()">이름 바꾸기</button>
+        <div style="text-align:center;margin-top:6px"><button class="linkbtn" id="undoBtn" style="margin:auto;font-size:12px" onclick="undoRename()">마지막 이름 정리 되돌리기</button></div></div>
+    </div>
+  </aside>
+</div>
+
+<div class="drop-ov" id="dropOv"><div>놓으면 폴더가 추가돼요</div></div>
+<div class="scrim" id="scrim"></div>
+
+<!-- 진행 시트 -->
+<div class="sheet" id="runSheet">
+  <h3 id="runTitle">처리 중…</h3>
+  <div class="muted small" id="runSub">준비 중…</div>
+  <div class="bar"><i id="barFill"></i></div>
+  <div class="cur" id="runCur"></div>
+  <div class="stats"><span>완료 <b id="sDone">0</b></span><span>건너뜀 <b id="sSkip">0</b></span><span>실패 <b id="sFail">0</b></span><span id="sNoseW" style="display:none">코 광택 <b id="sNose">0</b></span></div>
+  <div class="errs" id="noface" style="color:var(--text2)"></div>
+  <div class="errs" id="errs"></div>
+  <div class="acts" id="runActs"><button class="btn" id="cancelBtn" onclick="cancelRun()">중단</button></div>
+</div>
+
+<!-- 업데이트 시트 -->
+<div class="sheet" id="upSheet">
+  <h3 id="upTitle">새 버전이 있어요</h3>
+  <div class="muted small" id="upSub"></div>
+  <ul class="upnotes" id="upNotes"></ul>
+  <div class="acts" id="upActs"><button class="btn" onclick="hideSheets()">나중에</button><button class="btn primary" onclick="doUpdate()">업데이트</button></div>
+</div>
+
+<!-- 범용 알림 시트 -->
+<div class="sheet" id="askSheet">
+  <h3 id="askTitle"></h3>
+  <div class="muted small" id="askMsg" style="line-height:1.5"></div>
+  <input class="field" id="askInput" style="margin-top:12px;display:none">
+  <div class="acts"><button class="btn" id="askNo">취소</button><button class="btn primary" id="askYes">확인</button></div>
+</div>
+
+<div class="grip r" data-g="r"></div><div class="grip b" data-g="b"></div><div class="grip rb" data-g="rb"></div>
+
+<script>
+// ------------------------------------------------------------ 기본
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const api = (fn, ...a) => window.pywebview.api[fn](...a);
+const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:[], selSrc:null, files:[], cur:null,
+           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:true, head:false, head_amt:0.08, widen:false, widen_amt:0.08},
+           colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
+           tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
+const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','보정 없음'];
+const QUICK = [['블루',270],['옐로',95],['핑크',345],['그린',150]];
+
+// Lab(L,a,b) -> css rgb (트랙 그라디언트 / 스와치용)
+function lab2rgb(L,a,b){
+  let y=(L+16)/116,x=a/500+y,z=y-b/200; const f=t=>t*t*t>0.008856?t*t*t:(t-16/116)/7.787;
+  x=0.950456*f(x); y=f(y); z=1.088754*f(z);
+  let r=3.240479*x-1.53715*y-0.498535*z, g=-0.969256*x+1.875992*y+0.041556*z, bb=0.055648*x-0.204043*y+1.057311*z;
+  const gm=c=>{c=c<=0.0031308?12.92*c:1.055*Math.pow(c,1/2.4)-0.055;return Math.round(Math.max(0,Math.min(1,c))*255)};
+  return `rgb(${gm(r)},${gm(g)},${gm(bb)})`;
+}
+const hueColor = (h,L=70,C=42) => lab2rgb(L,C*Math.cos(h*Math.PI/180),C*Math.sin(h*Math.PI/180));
+const HUE_GRAD = 'linear-gradient(90deg,'+Array.from({length:19},(_,i)=>hueColor(i*20)+' '+(i/18*100).toFixed(1)+'%').join(',')+')';
+
+const FMT = {
+  tint_hue:v=>Math.round(v)+'°', shadow_hue:v=>Math.round(v)+'°',
+  tint_amt:v=>v.toFixed(1), shadow_amt:v=>v.toFixed(1),
+  sat:v=>Math.round(v*100)+'%', strong:v=>Math.round(v*100)+'%',
+  bright:v=>(v>0?'+':'')+Math.round(v*100), contrast:v=>Math.round(v*100)+'%',
+  matte:v=>(v*100).toFixed(1), hi_roll:v=>(v*100).toFixed(1), mix:v=>Math.round(v*100)+'%'
+};
+
+// ------------------------------------------------------------ 시작
+window.addEventListener('pywebviewready', init);
+async function init(){
+  const st = await api('get_state');
+  S.presets = st.presets; S.user = st.user_presets || {};
+  const L = st.last || {};
+  S.preset = (L.preset && (S.presets[L.preset]||S.user[L.preset])) ? L.preset : '블루 뉴트럴';
+  S.params = Object.assign({}, presetParams(S.preset), L.params || {});
+  if (L.opts){ $('#upscale').checked = L.opts.upscale!==false; $('#skipBig').checked = L.opts.skip_w!==0;
+               S.mode = L.opts.mode||'new'; S.outDir = L.opts.out_dir||null; $('#recursive').checked = L.opts.recursive!==false; }
+  if (L.view) S.view = L.view;
+  if (L.fx) Object.assign(S.fx, L.fx);
+  if (L.crop) Object.assign(S.crop, L.crop);
+  S.colors = st.colors || {};
+  buildSliders(); buildFx(); syncCropCtl(); buildColors(); buildPresets(); syncMode(); syncView();
+  api('device').then(d => $('#deviceInfo').textContent = '확대 장치: ' + d);
+  $('#verInfo').textContent = 'v' + st.version;
+  setTimeout(checkUpdate, 1500);
+  api('head_status').then(r => { S.headOk = r.ok; if (!r.ok){ S.fx.head = false; $('#head').checked = false; $('#head').disabled = true; syncFx(); $('#headStatus').textContent = '머리 줄이기 부품이 없어요 — 설치.bat 을 다시 실행해 주세요.'; } });
+  api('has_rename_log').then(v => $('#undoBtn').style.display = v ? '' : 'none');
+  api('nose_status').then(r => { S.noseOk = r.ok; if (!r.ok){ $('#nose').checked = false; $('#nose').disabled = true; S.fx.nose = false; syncFx(); $('#noseStatus').textContent = (r.why || '') + ' — 설치.bat 을 다시 실행해 주세요.'; $('#noseOpts').style.display = ''; } });
+}
+function presetParams(n){ return Object.assign({}, S.presets[n] || S.user[n] || S.presets['블루 뉴트럴']); }
+function saveLast(){ api('save_last', {preset:S.preset, params:S.params, opts:opts(), view:S.view, fx:S.fx, crop:S.crop}); syncMode(); }
+function opts(){ return {upscale:$('#upscale').checked, skip_w:$('#skipBig').checked?2000:0, mode:S.mode,
+                 out_dir:S.outDir, version:$('#version').value.trim()||'1.0.0', recursive:$('#recursive').checked, fast:true,
+                 nose:S.fx.nose, nose_amt:S.fx.nose_amt, nose_sens:S.fx.nose_sens, head:S.fx.head, head_amt:S.fx.head_amt,
+                 widen:S.fx.widen, widen_amt:S.fx.widen_amt, colors:S.colors}; }
+
+// ------------------------------------------------------------ 슬라이더
+function buildSliders(){
+  $('#tintDots').innerHTML = QUICK.map(([n,h])=>`<button class="dot" title="${n}" data-h="${h}" style="background:${hueColor(h,72,48)}"></button>`).join('')
+    + '<span class="v" id="tintV" style="color:var(--text2);font-size:11.5px;min-width:34px;text-align:right"></span>';
+  $$('#tintDots .dot').forEach(d => d.onclick = () => setParam('tint_hue', +d.dataset.h));
+  $$('.sl[data-k]').forEach(row => {
+    const k = row.dataset.k, inp = row.querySelector('input');
+    if (inp.classList.contains('hue')) inp.style.setProperty('--grad', HUE_GRAD);
+    inp.addEventListener('input', () => setParam(k, +inp.value, true));
+    inp.addEventListener('change', saveLast);
+    row.addEventListener('dblclick', () => setParam(k, presetParams(S.preset)[k]));
+  });
+  syncSliders();
+}
+function setParam(k, v, fromInput){
+  S.params[k] = v; syncSliders(fromInput ? k : null); requestPreview();
+  if (!fromInput) saveLast();
+}
+function syncSliders(skip){
+  const base = presetParams(S.preset);
+  $$('.sl[data-k]').forEach(row => {
+    const k = row.dataset.k, inp = row.querySelector('input'), v = S.params[k];
+    if (k !== skip) inp.value = v;
+    const p = (v - inp.min) / (inp.max - inp.min) * 100; inp.style.setProperty('--p', p + '%');
+    if (inp.classList.contains('hue')) inp.style.setProperty('--sw', hueColor(v, 70, 46));
+    const vEl = row.querySelector('.v') || $('#tintV'); if (vEl) vEl.textContent = FMT[k](v);
+    row.classList.toggle('changed', Math.abs(v - base[k]) > 1e-6);
+  });
+  $$('#tintDots .dot').forEach(d => d.classList.toggle('on', Math.abs(+d.dataset.h - S.params.tint_hue) < 1));
+  const mod = Object.keys(base).some(k => Math.abs(S.params[k] - base[k]) > 1e-6);
+  $('#modRow').style.display = mod ? 'flex' : 'none'; $('#modName').textContent = S.preset;
+}
+const FXFMT = {nose_amt:v=>Math.round(v*100)+'%', nose_sens:v=>Math.round(v*100)+'%', head_amt:v=>Math.round(v*100)+'%', widen_amt:v=>Math.round(v*100)+'%'};
+const FXDEF = {nose_amt:1, nose_sens:1, head_amt:0.08, widen_amt:0.08};
+function buildFx(){
+  $$('.sl.fx').forEach(row => { const k = row.dataset.f, inp = row.querySelector('input');
+    inp.addEventListener('input', () => { S.fx[k] = +inp.value; syncFx(); requestPreview(); });
+    inp.addEventListener('change', saveLast);
+    row.addEventListener('dblclick', () => { S.fx[k] = FXDEF[k]; syncFx(); requestPreview(); saveLast(); }); });
+  syncFx();
+}
+function syncFx(){
+  $('#nose').checked = S.fx.nose; $('#showMask').checked = S.fx.show_mask; $('#head').checked = S.fx.head;
+  $('#headOpts').style.display = S.fx.head || !S.headOk ? '' : 'none';
+  $('#widen').checked = S.fx.widen; $('#widenOpts').style.display = S.fx.widen ? '' : 'none';
+  $('#noseOpts').style.display = S.fx.nose || !S.noseOk ? '' : 'none';
+  $$('.sl.fx').forEach(row => { const k = row.dataset.f, inp = row.querySelector('input'); inp.value = S.fx[k];
+    inp.style.setProperty('--p', ((S.fx[k] - inp.min) / (inp.max - inp.min) * 100) + '%'); row.querySelector('.v').textContent = FXFMT[k](S.fx[k]); });
+}
+function onFx(){ S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.nose = $('#nose').checked; S.fx.show_mask = $('#showMask').checked; syncFx(); requestPreview(); saveLast(); }
+function showNose(info){
+  const el = $('#noseStatus'); if (!S.fx.nose || !S.noseOk) return;
+  if (!info) { el.textContent = ''; return; }
+  if (info === 'noface') el.innerHTML = '<span style="color:#d70015">이 이미지는 얼굴을 못 찾았어요.</span> 이런 장은 손대지 않고 그대로 둬요.';
+  else if (info === 'none') el.textContent = '이 이미지: 지울 광택이 없어요.';
+  else el.innerHTML = `이 이미지: 광택 <b style="color:var(--text)">${info.split(':')[1]}곳</b> 지움`;
+}
+function showHead(info){
+  if (!S.fx.head || !S.headOk) return;
+  $('#headStatus').innerHTML = info === 'noface' ? '<span style="color:#d70015">이 이미지는 얼굴을 못 찾아서 머리를 안 줄여요.</span>'
+    : '머리를 오려서 줄이고, 드러난 배경은 AI가 새로 채워요. 미리보기는 한 번에 몇 초 걸려요.';
+}
+function resetToPreset(){ S.params = presetParams(S.preset); syncSliders(); requestPreview(); saveLast(); }
+
+// ------------------------------------------------------------ 프리셋
+function buildPresets(){
+  const names = BUILTIN_ORDER.filter(n => S.presets[n]).concat(Object.keys(S.user));
+  $('#presetGrid').innerHTML = names.map(n => `<button class="pt ${n===S.preset?'on':''}" data-n="${esc(n)}">
+      <div class="im" style="background-image:${presetSwatch(n)}"></div><span class="nm">${esc(n)}</span>
+      ${S.user[n] ? '<span class="x" title="삭제">×</span>' : ''}</button>`).join('');
+  $$('#presetGrid .pt').forEach(b => {
+    b.onclick = e => {
+      if (e.target.classList.contains('x')) return delPreset(b.dataset.n);
+      S.preset = b.dataset.n; S.params = presetParams(S.preset);
+      $$('#presetGrid .pt').forEach(x => x.classList.toggle('on', x === b));
+      syncSliders(); requestPreview(); saveLast();
+    };
+  });
+  refreshPresetThumbs();
+}
+function presetSwatch(n){ const p = presetParams(n);
+  return `linear-gradient(135deg, ${hueColor(p.shadow_hue,30,p.shadow_amt*3)} 0%, ${hueColor(p.tint_hue,82,p.tint_amt*3)} 100%)`; }
+let thumbGen = 0;
+async function refreshPresetThumbs(){
+  if (!S.cur) return;
+  const g = ++thumbGen, path = S.cur.path;
+  for (const b of $$('#presetGrid .pt')) {
+    const r = await api('preview', path, presetParams(b.dataset.n), 360, false);
+    if (g !== thumbGen) return;
+    if (r.after) b.querySelector('.im').style.backgroundImage = `url(${r.after})`;
+  }
+}
+function openSave(){
+  ask('프리셋으로 저장', '지금 슬라이더 값을 새 프리셋으로 저장해요. 같은 이름이 있으면 덮어써요.', true, S.preset === '보정 없음' ? '내 프리셋' : S.preset + ' 수정', async name => {
+    if (!name) return;
+    await api('save_preset', name, S.params);
+    S.user[name] = Object.assign({}, S.params); S.preset = name; buildPresets(); syncSliders(); saveLast();
+  }, '저장');
+}
+function delPreset(n){
+  ask(`'${n}' 프리셋을 지울까요?`, '저장된 프리셋만 지워지고, 이미지는 그대로예요.', false, '', async () => {
+    await api('delete_preset', n); delete S.user[n];
+    if (S.preset === n){ S.preset = '블루 뉴트럴'; S.params = presetParams(S.preset); syncSliders(); requestPreview(); }
+    buildPresets(); saveLast();
+  }, '지우기');
+}
+
+// ------------------------------------------------------------ 소스
+async function addFolder(){ setSources(await api('pick_folder', $('#recursive').checked)); }
+async function addFiles(){ setSources(await api('pick_files', $('#recursive').checked)); }
+window.onDropped = async paths => setSources(await api('add_paths', paths, $('#recursive').checked));
+async function onRecursive(){ setSources(await api('rescan', $('#recursive').checked), true); saveLast(); }
+function setSources(list, keepSel){
+  const before = new Set(S.sources.map(s => s.id));
+  S.sources = list || [];
+  const added = S.sources.find(s => !before.has(s.id));
+  if (added && !keepSel) S.selSrc = added.id;
+  if (!S.sources.find(s => s.id === S.selSrc)) S.selSrc = S.sources[0] ? S.sources[0].id : null;
+  renderSources(); loadStrip(); refreshVersion();
+}
+function renderSources(){
+  $('#srcList').innerHTML = S.sources.map(s => `<div class="src ${s.id===S.selSrc?'sel':''} ${s.on?'':'off'}" data-id="${s.id}" title="${esc(s.path)}">
+    <input type="checkbox" class="chk" ${s.on?'checked':''}>
+    <svg class="ic" width="16" height="13" viewBox="0 0 16 13">${s.is_file
+      ? '<rect x="3" y=".75" width="10" height="11.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>'
+      : '<path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.3l1.4 1.6h6.3A1.5 1.5 0 0 1 15 4.1v6.4A1.5 1.5 0 0 1 13.5 12h-11A1.5 1.5 0 0 1 1 10.5z" fill="currentColor" opacity=".9"/>'}</svg>
+    <span class="nm">${esc(s.name)}</span><span class="ct">${s.count}</span><button class="rm" title="목록에서 빼기">×</button></div>`).join('');
+  $$('#srcList .src').forEach(el => {
+    const id = +el.dataset.id;
+    el.querySelector('.chk').onclick = async e => { e.stopPropagation(); setSources(await api('toggle_source', id, e.target.checked), true); };
+    el.querySelector('.rm').onclick = async e => { e.stopPropagation(); setSources(await api('remove_source', id), true); };
+    el.onclick = () => { S.selSrc = id; renderSources(); loadStrip(); };
+  });
+  const total = S.sources.filter(s => s.on).reduce((a, s) => a + s.count, 0);
+  const first = S.sources.find(s => s.on && !s.is_file);
+  $('#totalCount').textContent = total.toLocaleString() + '장';
+  $('#runBtn').disabled = !total; $('#runBtn').textContent = total ? `${total.toLocaleString()}장 처리하기` : '처리하기';
+  $('#cropBtn').disabled = !total; $('#cropBtn').textContent = total ? `${total.toLocaleString()}장 자르기` : '자르기';
+  $('#cropOutEx').textContent = (first ? first.name : '폴더') + `_${S.crop.fw}x${S.crop.fh}`;
+  if (S.tab === 'name') loadNames();
+  $('#empty').style.display = S.sources.length || S.tab === 'name' ? 'none' : 'grid';
+  $('#view').style.display = S.sources.length && S.tab === 'fix' ? 'grid' : 'none';
+  $('#cropView').style.display = S.sources.length && S.tab === 'crop' ? 'grid' : 'none';
+  $('#outEx').textContent = (first ? first.name : '폴더명') + '_보정';
+}
+async function refreshVersion(){ const v = await api('suggest_version', $('#recursive').checked); $('#version').value = v; syncMode(); }
+
+// ------------------------------------------------------------ 필름스트립
+let io;
+async function loadStrip(){
+  const src = S.sources.find(s => s.id === S.selSrc);
+  S.files = src ? await api('list_files', src.id) : [];
+  $('#ttlName').textContent = src ? src.name : '보정 작업실';
+  $('#ttlSub').textContent = src ? `${src.count.toLocaleString()}장 · ${src.path}` : '폴더를 추가해 주세요';
+  const strip = $('#strip'); strip.innerHTML = '';
+  if (io) io.disconnect();
+  io = new IntersectionObserver(ents => ents.forEach(async en => {
+    if (!en.isIntersecting) return; const el = en.target; io.unobserve(el);
+    const u = await api('thumb', S.files[+el.dataset.i].path); if (u) el.style.backgroundImage = `url(${u})`;
+  }), {root: strip, rootMargin: '0px 400px'});
+  S.files.forEach((f, i) => {
+    const d = document.createElement('div'); d.className = 'th'; d.dataset.i = i; d.title = f.rel;
+    d.onclick = () => selectFile(i); strip.appendChild(d); io.observe(d);
+  });
+  if (S.files.length) selectFile(0); else { S.cur = null; $('#view').innerHTML = ''; }
+}
+function selectFile(i){
+  if (i < 0 || i >= S.files.length) return;
+  S.cur = Object.assign({i}, S.files[i]); S.before = null;
+  $$('.th').forEach(t => t.classList.toggle('sel', +t.dataset.i === i));
+  const t = $(`.th[data-i="${i}"]`); if (t) t.scrollIntoView({block:'nearest', inline:'nearest'});
+  if (S.tab === 'crop') loadCrop(); else { requestPreview(true); refreshPresetThumbs(); }
+}
+
+// ------------------------------------------------------------ 미리보기
+let busy = false, dirty = false, needBefore = false;
+function requestPreview(withBefore){ if (withBefore) needBefore = true; dirty = true; pump(); }
+async function pump(){
+  if (busy || !dirty || !S.cur) return;
+  busy = true; dirty = false; $('#spin').classList.add('on');
+  const path = S.cur.path, wb = needBefore || !S.before; needBefore = false;
+  const r = await api('preview', path, S.params, 1600, wb, Object.assign({}, S.fx, {show_mask: S.fx.show_mask && !S.holdOrig, colors: S.colors}));
+  busy = false;
+  if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h]; drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); }
+  if (dirty) pump(); else $('#spin').classList.remove('on');
+}
+function drawView(){
+  const v = $('#view'), B = S.before, A = S.after; if (!A) return;
+  const showA = S.holdOrig ? B : A;
+  if (S.view === 'side'){
+    v.innerHTML = `<div class="side2"><figure><div class="pic"><img src="${B}"><span class="tag l">원본</span></div></figure><figure><div class="pic"><img src="${showA}"><span class="tag l">보정</span></div></figure></div>`;
+  } else if (S.view === 'after'){
+    v.innerHTML = `<div class="pic"><img src="${showA}"><span class="tag l">${S.holdOrig?'원본':'보정'}</span></div>`;
+  } else {
+    if (!v.querySelector('.pic.split')){
+      v.innerHTML = `<div class="pic split"><img class="a"><img class="b"><span class="tag l">원본</span><span class="tag r">보정</span>
+        <div class="divider"><div class="hit"></div><div class="knob"><svg width="14" height="10" viewBox="0 0 14 10"><path d="M4.5 1.5L1 5l3.5 3.5M9.5 1.5L13 5l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div></div>`;
+      bindDivider(v.querySelector('.pic'));
+    }
+    const pic = v.querySelector('.pic');
+    pic.querySelector('.a').src = showA; pic.querySelector('.b').src = B;
+    placeSplit(pic);
+  }
+}
+function placeSplit(pic){
+  const s = S.holdOrig ? 1 : S.split;
+  pic.querySelector('.b').style.clipPath = `inset(0 ${(1 - s) * 100}% 0 0)`;
+  pic.querySelector('.divider').style.left = (s * 100) + '%';
+  pic.querySelector('.divider').style.display = S.holdOrig ? 'none' : '';
+}
+function bindDivider(pic){
+  let drag = false;
+  const move = e => { if (!drag) return; const r = pic.getBoundingClientRect();
+    S.split = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); placeSplit(pic); };
+  pic.addEventListener('mousedown', e => { if (S.picking) return; drag = true; move(e); });
+  window.addEventListener('mousemove', move); window.addEventListener('mouseup', () => drag = false);
+}
+function syncView(){ $$('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view)); $('#view').innerHTML = ''; drawView(); }
+$$('#viewSeg button').forEach(b => b.onclick = () => { S.view = b.dataset.v; syncView(); saveLast(); });
+
+// ------------------------------------------------------------ 출력 옵션
+$$('#modeSeg button').forEach(b => b.onclick = () => { S.mode = b.dataset.v; saveLast(); });
+function syncMode(){
+  $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.mode));
+  $('#modeNew').style.display = S.mode === 'new' ? '' : 'none';
+  $('#modeIn').style.display = S.mode === 'inplace' ? '' : 'none';
+  $('#verEx').textContent = $('#version').value.trim() || '1.0.0';
+  $('#outDirLbl').textContent = S.outDir ? ' ' + S.outDir : '';
+  $('#skipBig').closest('.cbrow').style.opacity = $('#upscale').checked ? 1 : .4;
+}
+async function pickOut(){
+  const d = await api('pick_out_dir'); S.outDir = d || null; saveLast();
+}
+
+// ------------------------------------------------------------ 실행
+function startRun(){
+  const o = opts(), total = $('#totalCount').textContent;
+  const anyColor = Object.values(S.colors).some(p => (p.hair && p.hair.on) || (p.eyes && p.eyes.on));
+  const what = [anyColor ? '캐릭터 색' : null, S.fx.widen ? `어깨 ${Math.round(S.fx.widen_amt*100)}% 넓히기` : null, S.fx.nose ? '코 광택 지우기' : null, S.fx.head ? `머리 ${Math.round(S.fx.head_amt*100)}% 줄이기` : null, o.upscale ? '2배 확대' : null, S.preset + (($('#modRow').style.display !== 'none') ? '(수정)' : '')].filter(Boolean).join(' + ');
+  const where = o.mode === 'inplace' ? `원본에 덮어쓰고, 원본은 각 폴더의 이전\\${o.version}에 보관해요.` :
+    (o.out_dir ? `${o.out_dir} 안에 새로 저장해요.` : '각 폴더 옆 “_보정” 폴더에 새로 저장해요.');
+  ask(`${total}을 처리할까요?`, `${what}<br>${where}`, false, '', async () => {
+    const ok = await api('start', S.params, o); if (!ok) return;
+    S.running = true; openRunSheet();
+  }, '시작');
+}
+function openRunSheet(){
+  $('#runTitle').textContent = '처리 중…'; $('#runSub').textContent = '준비 중…'; $('#barFill').style.width = '0';
+  $('#errs').style.display = 'none'; $('#errs').textContent = ''; $('#noface').style.display = 'none'; $('#runCur').textContent = '';
+  $('#runActs').innerHTML = '<button class="btn" onclick="cancelRun()">중단</button>';
+  showSheet('#runSheet');
+}
+function fmtT(s){ if (s == null) return '계산 중'; s = Math.round(s); if (s < 60) return s + '초';
+  const m = Math.floor(s / 60); return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; }
+window.onProgress = p => {
+  $('#barFill').style.width = (p.total ? p.n / p.total * 100 : 0) + '%';
+  $('#runSub').textContent = `${p.n.toLocaleString()} / ${p.total.toLocaleString()}장 · 남은 시간 약 ${fmtT(p.eta)}`;
+  $('#runCur').textContent = p.current || ''; $('#sDone').textContent = p.done; $('#sSkip').textContent = p.skipped; $('#sFail').textContent = p.failed;
+  $('#sNoseW').style.display = S.fx.nose && S.tab === 'fix' ? '' : 'none'; $('#sNose').textContent = p.nose_fixed || 0;
+};
+window.onFinished = st => {
+  S.running = false;
+  if (st.error){ $('#runTitle').textContent = '문제가 생겼어요'; $('#runSub').textContent = st.error; }
+  else {
+    onProgress(Object.assign({n: st.done + st.skipped + st.failed}, st));
+    $('#runTitle').textContent = st.cancelled ? '중단했어요' : '다 끝났어요';
+    $('#runSub').textContent = `${st.done.toLocaleString()}장 완료 · ${fmtT(st.elapsed)} 걸렸어요` + (st.skipped ? ` · ${st.skipped}장은 이미 되어 있어서 건너뜀` : '');
+    $('#runCur').textContent = '';
+    if (st.errors && st.errors.length){ $('#errs').style.display = 'block'; $('#errs').textContent = st.errors.join('\n'); }
+    if (st.noface_files && st.noface_files.length){ $('#noface').style.display = 'block';
+      const why = S.tab === 'crop' ? '얼굴을 못 찾아서 가운데로 자른' : '얼굴을 못 찾아서 얼굴 보정을 안 한';
+      $('#noface').textContent = `${why} ${st.noface_files.length}장 (직접 확인해 주세요):\n` + st.noface_files.join('\n'); }
+    if (st.head_done) $('#runSub').textContent += ` · 머리 줄임 ${st.head_done}장`;
+    if (st.widen_done) $('#runSub').textContent += ` · 어깨 넓힘 ${st.widen_done}장`;
+    if (st.recolored) $('#runSub').textContent += ` · 색 바꿈 ${st.recolored}장`;
+  }
+  $('#runActs').innerHTML = (st.open ? `<button class="btn" onclick="api('open_folder', ${esc(JSON.stringify(st.open))})">폴더 열기</button>` : '')
+    + '<button class="btn primary" onclick="hideSheets()">닫기</button>';
+  if (S.mode === 'inplace') refreshVersion();
+};
+function cancelRun(){ api('cancel'); $('#runTitle').textContent = '멈추는 중…'; $('#runSub').textContent = '지금 처리 중인 장까지만 마무리하고 멈춰요.'; }
+function closeWin(){
+  if (S.running) ask('처리 중이에요. 닫을까요?', '지금까지 끝난 장은 저장돼 있어요. 다음에 같은 설정으로 다시 누르면 남은 것만 이어서 할 수 있어요.', false, '', () => api('win_close'), '닫기');
+  else api('win_close');
+}
+
+// ------------------------------------------------------------ 시트
+function showSheet(sel){ $('#scrim').classList.add('on'); $(sel).classList.add('on'); }
+function hideSheets(){ $('#scrim').classList.remove('on'); $$('.sheet').forEach(s => s.classList.remove('on')); }
+function ask(title, msg, withInput, def, onYes, yesLabel){
+  $('#askTitle').textContent = title; $('#askMsg').innerHTML = msg;
+  const inp = $('#askInput'); inp.style.display = withInput ? 'block' : 'none'; inp.value = def || '';
+  $('#askYes').textContent = yesLabel || '확인'; $('#askNo').style.display = '';
+  const prevRun = $('#runSheet').classList.contains('on');
+  $('#askNo').onclick = () => { $('#askSheet').classList.remove('on'); if (!prevRun) hideSheets(); };
+  $('#askYes').onclick = () => { $('#askSheet').classList.remove('on'); if (!prevRun) hideSheets(); onYes(inp.value.trim()); };
+  showSheet('#askSheet'); if (withInput) setTimeout(() => { inp.focus(); inp.select(); }, 250);
+}
+$('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#askYes').click(); if (e.key === 'Escape') $('#askNo').click(); });
+
+// ------------------------------------------------------------ 캐릭터 색
+const NEWPROF = () => ({hair:{on:true, color:'#673b30', strength:1, mode:'pick', src_hue:25, src_tol:30}, eyes:{on:false, color:'#8fc4ca', strength:1}});
+let colorSaveT = 0;
+function saveColors(){ clearTimeout(colorSaveT); colorSaveT = setTimeout(() => api('save_colors', S.colors), 300); }
+function curProf(){ return S.colorSel ? S.colors[S.colorSel] : null; }
+function setWho(w){ S.who = w || null; if (!S.colorSel && S.who && S.colors[S.who]) S.colorSel = S.who; renderColors(); }
+function renderColors(){
+  const names = Object.keys(S.colors);
+  $('#charChips').innerHTML = names.map(n => `<button class="chip ${n===S.colorSel?'on':''}" data-n="${esc(n)}">${n===S.who?'<span class="cd"></span>':''}${esc(n)}</button>`).join('')
+    + '<button class="chip" id="addChar">＋ 캐릭터</button>';
+  $$('#charChips .chip[data-n]').forEach(b => b.onclick = () => { S.colorSel = b.dataset.n; renderColors(); });
+  $('#addChar').onclick = () => ask('캐릭터 추가', '파일 이름 맨 앞(예: <code>노아_실내 기쁨</code>의 <b>노아</b>)이나 폴더 이름과 같게 적어주세요.', true, S.who && !S.colors[S.who] ? S.who : '', n => {
+      if (!n) return; S.colors[n] = S.colors[n] || NEWPROF(); S.colorSel = n; saveColors(); renderColors(); requestPreview(); }, '추가');
+  const fileName = S.cur ? S.cur.name.split('_')[0] : '';
+  $('#whoNote').innerHTML = !S.cur ? '' : S.who ? `이 이미지: <b style="color:var(--text)">${esc(S.who)}</b> 설정이 들어가요`
+    : `이 이미지는 맞는 캐릭터 설정이 없어요` + (fileName ? ` · <button class="linkbtn" style="display:inline;padding:0" onclick="addWho('${esc(fileName)}')">‘${esc(fileName)}’ 만들기</button>` : '');
+  const p = curProf(); $('#colorEditor').style.display = p ? '' : 'none'; if (!p) return;
+  $('#hairOn').checked = !!p.hair.on; $('#eyesOn').checked = !!p.eyes.on;
+  $('#hairOpts').style.display = p.hair.on ? '' : 'none'; $('#eyesOpts').style.display = p.eyes.on ? '' : 'none';
+  $('#hairColor').value = p.hair.color; $('#hairHex').value = p.hair.color; $('#eyesColor').value = p.eyes.color; $('#eyesHex').value = p.eyes.color;
+  $$('#hairModeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === p.hair.mode));
+  $('#pickRow').style.display = p.hair.mode === 'pick' ? '' : 'none';
+  $('#srcDot').style.background = p.hair.src_hue == null ? 'var(--seg)' : `hsl(${p.hair.src_hue},85%,50%)`;
+  renderCloth(p);
+  $$('.sl.cc').forEach(row => { const [g, k] = row.dataset.c.split('.'), inp = row.querySelector('input'), v = p[g][k];
+    inp.value = v; inp.style.setProperty('--p', ((v - inp.min) / (inp.max - inp.min) * 100) + '%');
+    row.querySelector('.v').textContent = k === 'src_tol' ? `±${Math.round(v)}°` : Math.round(v * 100) + '%'; });
+}
+function renderCloth(p){
+  p.clothes = p.clothes || [];
+  $('#clothList').innerHTML = p.clothes.map((c, i) => `<div class="crule ${c.on === false ? 'off' : ''}" data-i="${i}">
+      <div class="top"><input type="checkbox" class="chk" ${c.on === false ? '' : 'checked'}><span class="sdot" style="background:${c.src}" title="원래 색 ${c.src}"></span><span class="arr">→</span>
+        <span class="colorpick"><input type="color" value="${c.color}"><input class="field hexf" value="${c.color}"></span><button class="x" title="지우기">×</button></div>
+      <div class="sl"><div class="lb"><span>비슷한 색 범위</span><span class="v">${Math.round(c.tol)}</span></div><input type="range" min="8" max="45" step="1" value="${c.tol}" style="--p:${(c.tol - 8) / 37 * 100}%"></div></div>`).join('')
+    || '<div class="note" style="margin-top:2px">옷을 클릭해서 원래 색을 고른 뒤, 바꿀 색을 정해요. 여러 벌 추가할 수 있어요.</div>';
+  $$('#clothList .crule').forEach(el => {
+    const c = p.clothes[+el.dataset.i], [chk, pick, hex, x] = [el.querySelector('.chk'), el.querySelector('input[type=color]'), el.querySelector('.hexf'), el.querySelector('.x')];
+    const rng = el.querySelector('input[type=range]');
+    chk.onchange = () => { c.on = chk.checked; colorChanged(); };
+    pick.oninput = () => { c.color = pick.value; hex.value = pick.value; requestPreview(); saveColors(); };
+    hex.onchange = () => { let v = hex.value.trim(); if (!v.startsWith('#')) v = '#' + v; if (/^#[0-9a-fA-F]{6}$/.test(v)){ c.color = v.toLowerCase(); colorChanged(); } };
+    rng.oninput = () => { c.tol = +rng.value; el.querySelector('.v').textContent = c.tol; rng.style.setProperty('--p', ((c.tol - 8) / 37 * 100) + '%'); requestPreview(); };
+    rng.onchange = saveColors;
+    x.onclick = () => { p.clothes.splice(+el.dataset.i, 1); colorChanged(); };
+  });
+}
+function addWho(n){ S.colors[n] = S.colors[n] || NEWPROF(); S.colorSel = n; saveColors(); renderColors(); requestPreview(); }
+function delChar(){ const n = S.colorSel; if (!n) return;
+  ask(`‘${n}’ 색 설정을 지울까요?`, '설정만 지워지고 이미지는 그대로예요.', false, '', () => { delete S.colors[n]; S.colorSel = null; saveColors(); renderColors(); requestPreview(); }, '지우기'); }
+function colorChanged(){ saveColors(); renderColors(); requestPreview(); }
+function buildColors(){
+  const bindHex = (pick, hex, g) => {
+    $(pick).addEventListener('input', () => { const p = curProf(); if (!p) return; p[g].color = $(pick).value; $(hex).value = p[g].color; requestPreview(); saveColors(); });
+    $(hex).addEventListener('change', () => { const p = curProf(); let v = $(hex).value.trim(); if (!v.startsWith('#')) v = '#' + v;
+      if (/^#[0-9a-fA-F]{6}$/.test(v) && p){ p[g].color = v.toLowerCase(); colorChanged(); } else renderColors(); });
+  };
+  bindHex('#hairColor', '#hairHex', 'hair'); bindHex('#eyesColor', '#eyesHex', 'eyes');
+  $('#hairOn').onchange = () => { const p = curProf(); if (p){ p.hair.on = $('#hairOn').checked; colorChanged(); } };
+  $('#eyesOn').onchange = () => { const p = curProf(); if (p){ p.eyes.on = $('#eyesOn').checked; colorChanged(); } };
+  $$('#hairModeSeg button').forEach(b => b.onclick = () => { const p = curProf(); if (p){ p.hair.mode = b.dataset.v; colorChanged(); } });
+  $$('.sl.cc').forEach(row => { const [g, k] = row.dataset.c.split('.'), inp = row.querySelector('input');
+    inp.addEventListener('input', () => { const p = curProf(); if (!p) return; p[g][k] = +inp.value; renderColors(); requestPreview(); });
+    inp.addEventListener('change', saveColors); });
+  renderColors();
+}
+function startPick(kind){
+  if (!S.cur) return;
+  if (!curProf()) addWho(S.who || S.cur.name.split('_')[0]);
+  S.picking = kind || 'hair'; document.body.classList.add('picking');
+  if (S.view === 'split') { S.view = 'after'; syncView(); }
+  $('#whoNote').innerHTML = `<b style="color:var(--accent)">미리보기에서 ${S.picking === 'cloth' ? '바꿀 옷' : '바꿀 머리카락'} 부분을 클릭하세요</b> (Esc 취소)`;
+}
+function stopPick(){ S.picking = false; document.body.classList.remove('picking'); renderColors(); }
+$('#view').addEventListener('click', async e => {
+  if (!S.picking) return; const img = e.target.closest('.pic') ? e.target.closest('.pic').querySelector('img') : null; if (!img) return;
+  e.stopPropagation(); const r = img.getBoundingClientRect();
+  const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height; S.pickKind = S.picking; stopPick();
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
+  const kind = S.pickKind; const res = await api('pick_hue', S.cur.path, fx, fy); const p = curProf();
+  if (!res || !p) return;
+  if (kind === 'cloth'){ p.clothes = p.clothes || []; p.clothes.push({on:true, src:res.hex, color:res.hex, tol:22, strength:1}); colorChanged();
+    const last = $$('#clothList .crule').pop(); if (last){ last.scrollIntoView({block:'nearest'}); last.querySelector('input[type=color]').click(); } }
+  else { p.hair.src_hue = Math.round(res.hue); p.hair.mode = 'pick'; colorChanged(); }
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.picking) stopPick(); });
+
+// ------------------------------------------------------------ 업데이트
+let upInfo = null;
+async function checkUpdate(){
+  const r = await api('check_update'); upInfo = r;
+  if (r && r.newer){ $('#upPill').classList.add('on'); $('#upPill').textContent = `v${r.latest} 업데이트`;
+    $('#verInfo').textContent = `v${r.current}`; }
+}
+function openUpdate(){
+  if (!upInfo || !upInfo.newer) return;
+  $('#upTitle').textContent = `새 버전 v${upInfo.latest}이 있어요`;
+  $('#upSub').textContent = `지금 v${upInfo.current} · 설정·저장한 프리셋·캐릭터 색은 그대로 남아요.`;
+  $('#upNotes').innerHTML = (upInfo.notes || []).map(n => `<li>${esc(n)}</li>`).join('');
+  $('#upActs').innerHTML = '<button class="btn" onclick="hideSheets()">나중에</button><button class="btn primary" onclick="doUpdate()">업데이트</button>';
+  showSheet('#upSheet');
+}
+async function doUpdate(){
+  if (S.running){ $('#upSub').textContent = '처리 중에는 업데이트할 수 없어요. 끝나고 다시 눌러주세요.'; return; }
+  $('#upActs').innerHTML = ''; $('#upNotes').innerHTML = ''; $('#upSub').textContent = '시작하는 중…';
+  await api('apply_update');
+}
+window.onUpdateProgress = m => { $('#upSub').textContent = m; };
+window.onUpdateDone = r => {
+  if (!r.ok){ $('#upTitle').textContent = '업데이트를 못 했어요'; $('#upSub').textContent = r.error || '';
+    $('#upActs').innerHTML = '<button class="btn primary" onclick="hideSheets()">닫기</button>'; return; }
+  $('#upTitle').textContent = `v${r.version}으로 바꿨어요`;
+  $('#upSub').textContent = (r.pip === false ? '새 부품 설치가 안 됐어요. 설치.bat 을 한 번 실행해 주세요. ' : '') + '다시 켜면 새 버전이 적용돼요.';
+  $('#upActs').innerHTML = '<button class="btn primary" onclick="api(\'restart_app\')">다시 켜기</button>';
+};
+
+// ------------------------------------------------------------ 탭
+$$('#tabSeg button').forEach(b => b.onclick = () => setTab(b.dataset.t));
+function setTab(t){
+  S.tab = t;
+  $$('#tabSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  $('#viewSeg').style.display = t === 'fix' ? '' : 'none';
+  $('#paneFix').hidden = t !== 'fix'; $('#paneCrop').hidden = t !== 'crop'; $('#paneName').hidden = t !== 'name';
+  $('#strip').style.display = t === 'name' ? 'none' : '';
+  $('#nameList').classList.toggle('on', t === 'name');
+  renderSources();
+  if (t === 'crop' && S.cur) loadCrop();
+  if (t === 'fix' && S.cur) { requestPreview(true); }
+}
+
+// ------------------------------------------------------------ 자르기
+function autoCrop(cv){
+  const {fw, fh, mode, frac, vpos} = S.crop, f = cv.face;
+  let s = (f && mode === 'face') ? frac * fh / Math.max(f.fh, 1) : 1;
+  s = Math.max(s, fw / cv.W, fh / cv.H);
+  const c = f ? {cx: f.cx, cy: f.cy + (0.5 - vpos) * fh / s, s} : {cx: cv.W / 2, cy: cv.H / 2, s};
+  return clampCrop(cv, c);
+}
+function clampCrop(cv, c){
+  const {fw, fh} = S.crop, s = Math.max(c.s, fw / cv.W, fh / cv.H), w = fw / s, h = fh / s;
+  return {cx: Math.min(Math.max(c.cx, w / 2), cv.W - w / 2), cy: Math.min(Math.max(c.cy, h / 2), cv.H - h / 2), s};
+}
+const curCrop = () => S.cropOv[S.cv.path] || autoCrop(S.cv);
+async function loadCrop(){
+  const path = S.cur.path; const r = await api('crop_view', path);
+  if (!S.cur || S.cur.path !== path || r.error) return;
+  S.cv = Object.assign({path}, r);
+  $('#cropView').innerHTML = `<div class="cropbox" id="cbox"><img src="${r.img}"><div class="cdot" id="cdot"></div><div class="cframe" id="cframe"></div><div class="cinfo" id="cinfo"></div></div>`;
+  layoutCrop(); bindCrop();
+}
+function layoutCrop(){
+  if (!S.cv) return; const wrap = $('#cropView'), box = $('#cbox'); if (!box) return;
+  const r = wrap.getBoundingClientRect(), k = Math.min(r.width / S.cv.W, r.height / S.cv.H);
+  S.cv.k = k; const img = box.querySelector('img'); img.style.width = S.cv.W * k + 'px'; img.style.height = S.cv.H * k + 'px';
+  drawCrop();
+}
+function drawCrop(){
+  const cv = S.cv, k = cv.k, c = curCrop(), {fw, fh} = S.crop, w = fw / c.s, h = fh / c.s;
+  const fr = $('#cframe'); fr.style.left = (c.cx - w / 2) * k + 'px'; fr.style.top = (c.cy - h / 2) * k + 'px';
+  fr.style.width = w * k + 'px'; fr.style.height = h * k + 'px';
+  const d = $('#cdot'); if (cv.face){ d.style.display = ''; d.style.left = cv.face.cx * k + 'px'; d.style.top = cv.face.cy * k + 'px'; } else d.style.display = 'none';
+  $('#cinfo').textContent = `${fw}×${fh} · 배율 ${Math.round(c.s * 100)}%`;
+  const z = $('#zoom'); z.min = Math.max(fw / cv.W, fh / cv.H).toFixed(3); z.value = c.s;
+  z.style.setProperty('--p', ((c.s - z.min) / (z.max - z.min) * 100) + '%'); $('#zoomV').textContent = Math.round(c.s * 100) + '%';
+  $('#cropStatus').innerHTML = !cv.face ? '<span style="color:#d70015">얼굴을 못 찾았어요.</span> 가운데로 잡아뒀으니 직접 옮겨주세요.'
+    : (S.cropOv[cv.path] ? '<b style="color:var(--accent)">직접 조정함</b>' : '자동 배치');
+  $$('.th').forEach(t => t.classList.toggle('adj', !!S.cropOv[S.files[+t.dataset.i].path]));
+}
+function setOv(c){ S.cropOv[S.cv.path] = clampCrop(S.cv, c); drawCrop(); }
+function bindCrop(){
+  const fr = $('#cframe'), box = $('#cbox');
+  fr.onmousedown = e => { e.preventDefault(); const c0 = curCrop(), x0 = e.clientX, y0 = e.clientY, k = S.cv.k;
+    const mv = ev => setOv({cx: c0.cx + (ev.clientX - x0) / k, cy: c0.cy + (ev.clientY - y0) / k, s: c0.s});
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up); };
+  box.onwheel = e => { e.preventDefault(); const c = curCrop(); setOv({cx: c.cx, cy: c.cy, s: c.s * Math.pow(1.0015, -e.deltaY)}); };
+}
+$('#zoom').addEventListener('input', e => { const c = curCrop(); setOv({cx: c.cx, cy: c.cy, s: +e.target.value}); });
+function cropReset(){ if (!S.cv) return; delete S.cropOv[S.cv.path]; drawCrop(); }
+function cropClearAll(){ S.cropOv = {}; if (S.cv) drawCrop(); }
+function syncCropCtl(){
+  $$('#cmodeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.crop.mode));
+  $('#fracRow').style.display = S.crop.mode === 'face' ? '' : 'none';
+  $$('.sl.cs').forEach(row => { const k = row.dataset.c, inp = row.querySelector('input'); inp.value = S.crop[k];
+    inp.style.setProperty('--p', ((S.crop[k] - inp.min) / (inp.max - inp.min) * 100) + '%'); row.querySelector('.v').textContent = Math.round(S.crop[k] * 100) + '%'; });
+  $('#fw').value = S.crop.fw; $('#fh').value = S.crop.fh;
+}
+$$('#cmodeSeg button').forEach(b => b.onclick = () => { S.crop.mode = b.dataset.v; syncCropCtl(); if (S.cv) drawCrop(); saveLast(); });
+$$('.sl.cs').forEach(row => { const k = row.dataset.c, inp = row.querySelector('input');
+  inp.addEventListener('input', () => { S.crop[k] = +inp.value; syncCropCtl(); if (S.cv) drawCrop(); });
+  inp.addEventListener('change', saveLast); });
+['#fw', '#fh'].forEach(id => $(id).addEventListener('change', () => {
+  const v = Math.round(+$(id).value); if (v >= 16 && v <= 8000) S.crop[id === '#fw' ? 'fw' : 'fh'] = v;
+  syncCropCtl(); renderSources(); if (S.cv) { Object.keys(S.cropOv).forEach(p => S.cropOv[p] = S.cropOv[p]); drawCrop(); } saveLast(); }));
+window.addEventListener('resize', () => { if (S.tab === 'crop') layoutCrop(); });
+function startCrop(){
+  const n = $('#totalCount').textContent, adj = Object.keys(S.cropOv).length;
+  ask(`${n}을 ${S.crop.fw}×${S.crop.fh}로 자를까요?`,
+    `얼굴을 가운데에 맞춰 자르고, 원본 옆 “_${S.crop.fw}x${S.crop.fh}” 폴더에 새로 저장해요.` + (adj ? `<br>직접 조정한 ${adj}장은 조정한 위치 그대로 잘라요.` : ''), false, '', async () => {
+      const ok = await api('start_crop', S.cropOv, {fw: S.crop.fw, fh: S.crop.fh, mode: S.crop.mode, frac: S.crop.frac, vpos: S.crop.vpos});
+      if (ok){ S.running = true; openRunSheet(); $('#runTitle').textContent = '자르는 중…'; } }, '자르기');
+}
+
+// ------------------------------------------------------------ 이름 정리
+let namePlan = [];
+async function loadNames(){
+  namePlan = await api('rename_preview');
+  const cnt = {ok: 0, same: 0, bad: 0}; namePlan.forEach(p => p.status === 'ok' ? cnt.ok++ : p.status === 'same' ? cnt.same++ : cnt.bad++);
+  const LBL = {ok: ['바뀜', 'ok'], same: ['그대로', ''], conflict: ['이름 겹침', 'bad'], exists: ['이미 있음', 'bad']};
+  let html = `<div class="nl-h"><span>바뀔 파일 <b>${cnt.ok}</b></span><span>그대로 <b>${cnt.same}</b></span><span>못 바꿈 <b>${cnt.bad}</b></span></div>`, dir = null;
+  const order = namePlan.slice().sort((a, b) => (a.status === 'same') - (b.status === 'same'));
+  for (const p of order){
+    if (p.dir !== dir){ dir = p.dir; html += `<div class="nl-dir">${esc(dir)}</div>`; }
+    const [l, c] = LBL[p.status];
+    html += `<div class="nl-r ${p.status}"><span class="o" title="${esc(p.old)}">${esc(p.old)}</span><span class="ar">→</span><span class="n" title="${esc(p.new)}">${esc(p.status === 'same' ? '—' : p.new)}</span><span class="pill ${c}">${l}</span></div>`;
+  }
+  if (!namePlan.length) html += '<div class="nl-dir" style="padding:30px 18px">왼쪽에 폴더를 추가해 주세요.</div>';
+  $('#nameList').innerHTML = html;
+  $('#nameBtn').disabled = !cnt.ok; $('#nameBtn').textContent = cnt.ok ? `${cnt.ok}개 이름 바꾸기` : '바꿀 이름이 없어요';
+}
+function applyRename(){
+  const n = namePlan.filter(p => p.status === 'ok').length;
+  ask(`${n}개 파일 이름을 바꿀까요?`, '번호만 지워요. 기록이 남아서 “마지막 이름 정리 되돌리기”로 원래대로 돌릴 수 있어요.', false, '', async () => {
+    const r = await api('rename_apply', $('#recursive').checked); S.cropOv = {};
+    setSources(r.sources, true); $('#undoBtn').style.display = '';
+    ask(`${r.done}개 이름을 바꿨어요`, r.errors.length ? '바꾸지 못한 파일:<br>' + r.errors.map(esc).join('<br>') : '모두 잘 바뀌었어요.', false, '', () => {}, '확인');
+    $('#askNo').style.display = 'none'; }, '바꾸기');
+}
+function undoRename(){
+  ask('마지막 이름 정리를 되돌릴까요?', '바로 전에 바꾼 이름들을 원래 이름으로 돌려요.', false, '', async () => {
+    const r = await api('rename_undo', $('#recursive').checked); S.cropOv = {};
+    setSources(r.sources, true); api('has_rename_log').then(v => $('#undoBtn').style.display = v ? '' : 'none');
+    ask(`${r.done}개를 원래 이름으로 돌렸어요`, r.errors.length ? r.errors.map(esc).join('<br>') : '', false, '', () => {}, '확인');
+    $('#askNo').style.display = 'none'; }, '되돌리기');
+}
+
+// ------------------------------------------------------------ 기타 UI
+function toggleSec(h){ h.parentElement.classList.toggle('closed'); }
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+$('#version').addEventListener('input', syncMode);
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+  if (e.code === 'Space' && !e.repeat && S.cur && S.tab === 'fix'){ e.preventDefault(); S.holdOrig = true; drawView(); }
+  if (e.key === 'ArrowRight' && S.cur){ e.preventDefault(); selectFile(S.cur.i + 1); }
+  if (e.key === 'ArrowLeft' && S.cur){ e.preventDefault(); selectFile(S.cur.i - 1); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o'){ e.preventDefault(); addFolder(); }
+});
+document.addEventListener('keyup', e => { if (e.code === 'Space'){ S.holdOrig = false; drawView(); } });
+let dragN = 0;
+document.addEventListener('dragenter', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')){ dragN++; $('#dropOv').classList.add('on'); } });
+document.addEventListener('dragleave', () => { dragN = Math.max(0, dragN - 1); if (!dragN) $('#dropOv').classList.remove('on'); });
+document.addEventListener('drop', () => { dragN = 0; $('#dropOv').classList.remove('on'); });
+document.addEventListener('dragover', e => e.preventDefault());
+// 창 크기 조절 (테두리 없는 창)
+$$('.grip').forEach(g => g.addEventListener('mousedown', async e => {
+  e.preventDefault(); const kind = g.dataset.g, x0 = e.screenX, y0 = e.screenY; const [w0, h0] = await api('win_size');
+  let pend = null, raf = 0;
+  const mv = ev => { pend = [kind.includes('r') ? w0 + ev.screenX - x0 : w0, kind.includes('b') ? h0 + ev.screenY - y0 : h0];
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; api('win_resize', pend[0], pend[1]); }); };
+  const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+  window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+}));
+</script>
+</body>
+</html>

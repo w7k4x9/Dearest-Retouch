@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+  <linearGradient id="wood" x1="0" y1="0" x2="0.35" y2="1">
+    <stop offset="0" stop-color="#f6e4c3"/><stop offset=".55" stop-color="#eccf9f"/><stop offset="1" stop-color="#d9b37b"/></linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#d7b27a"/><stop offset="1" stop-color="#b98a4e"/></linearGradient>
+  <radialGradient id="hole" cx=".45" cy=".35" r=".8">
+    <stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".0"/></radialGradient>
+  <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="3.4"/><feOffset dy="3.6" result="b"/>
+    <feFlood flood-color="#000" flood-opacity="0.22"/><feComposite in2="b" operator="in" result="s1"/>
+    <feGaussianBlur in="SourceAlpha" stdDeviation=".8"/><feOffset dy=".8" result="c"/>
+    <feFlood flood-color="#000" flood-opacity="0.16"/><feComposite in2="c" operator="in" result="s2"/>
+    <feMerge><feMergeNode in="s1"/><feMergeNode in="s2"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="dsh" x="-40%" y="-40%" width="180%" height="180%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="1.6"/><feOffset dx="0" dy="2" result="b"/>
+    <feFlood flood-color="#5a3b12" flood-opacity=".35"/><feComposite in2="b" operator="in"/>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="bsh" x="-20%" y="-20%" width="140%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="3"/><feOffset dx="-1" dy="4" result="b"/>
+    <feFlood flood-color="#000" flood-opacity=".25"/><feComposite in2="b" operator="in"/>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <linearGradient id="handle" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#3a2a5c"/><stop offset=".35" stop-color="#6d58a8"/><stop offset=".6" stop-color="#4b3a7a"/><stop offset="1" stop-color="#2a1f45"/></linearGradient>
+  <linearGradient id="ferrule" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#9a9aa2"/><stop offset=".35" stop-color="#ffffff"/><stop offset=".65" stop-color="#d6d6dc"/><stop offset="1" stop-color="#7c7c84"/></linearGradient>
+  <linearGradient id="bristle" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#3b6fd8"/><stop offset=".45" stop-color="#6fa3ff"/><stop offset="1" stop-color="#2f5cc0"/></linearGradient>
+  
+</defs>
+
+<!-- 팔레트 (두께 + 윗면) -->
+<g filter="url(#sh)">
+  <g>
+    <path transform="translate(0 6)" fill="url(#edge)" fill-rule="evenodd" d="M128 34 C198 34 246 74 246 126 C246 182 200 224 140 228 C112 230 100 216 88 202 C80 192 64 188 52 194 C28 206 10 182 12 150 C14 82 64 34 128 34 Z M51.73 164.64 A15 12.5 -18 1 0 80.27 155.36 A15 12.5 -18 1 0 51.73 164.64 Z"/>
+    <path fill="url(#wood)" fill-rule="evenodd" stroke="#a9793e" stroke-opacity=".55" stroke-width="1.2" d="M128 34 C198 34 246 74 246 126 C246 182 200 224 140 228 C112 230 100 216 88 202 C80 192 64 188 52 194 C28 206 10 182 12 150 C14 82 64 34 128 34 Z M51.73 164.64 A15 12.5 -18 1 0 80.27 155.36 A15 12.5 -18 1 0 51.73 164.64 Z"/>
+    <!-- 나뭇결 -->
+    <g fill="none" stroke="#c99a5c" stroke-opacity=".22" stroke-width="1.4" stroke-linecap="round">
+      <path d="M40 92 C80 70 150 62 222 92"/>
+      <path d="M30 120 C90 98 160 96 236 124"/>
+      <path d="M96 176 C140 166 190 168 232 150"/>
+      <path d="M60 64 C110 50 170 52 204 66"/>
+    </g>
+    <!-- 윗면 하이라이트 -->
+    <path fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="2" stroke-linecap="round" d="M44 84 C66 54 100 40 128 39 C168 39 208 54 230 88"/>
+  </g>
+  <!-- 엄지 구멍 안쪽 테두리 -->
+  <ellipse cx="66" cy="160" rx="15" ry="12.5" fill="none" stroke="#9b6c33" stroke-opacity=".6" stroke-width="1.4" transform="rotate(-18 66 160)"/>
+  <path d="M53 156 C56 150 64 147 72 149" fill="none" stroke="#7a5022" stroke-opacity=".45" stroke-width="3" transform="rotate(-18 66 160)"/>
+</g>
+
+<!-- 물감 -->
+<g filter="url(#dsh)">
+  <g transform="translate(70 92)"><path d="M-17 2 C-18 -12 -4 -17 6 -14 C16 -11 19 0 15 9 C11 17 -2 18 -9 14 C-14 11 -16 8 -17 2Z" fill="#5b9cff"/><ellipse cx="-5" cy="-6" rx="7" ry="4" fill="#fff" fill-opacity=".55" transform="rotate(-20 -5 -6)"/></g>
+  <g transform="translate(114 70)"><path d="M-16 1 C-16 -12 -2 -16 8 -13 C17 -9 18 2 13 9 C8 16 -4 16 -10 12 C-14 9 -16 6 -16 1Z" fill="#ffcc33"/><ellipse cx="-4" cy="-6" rx="7" ry="4" fill="#fff" fill-opacity=".6" transform="rotate(-20 -4 -6)"/></g>
+  <g transform="translate(162 74)"><path d="M-16 2 C-17 -11 -4 -16 7 -14 C17 -11 19 1 14 9 C9 16 -3 17 -10 13 C-14 10 -16 7 -16 2Z" fill="#ff7aa8"/><ellipse cx="-4" cy="-6" rx="7" ry="4" fill="#fff" fill-opacity=".55" transform="rotate(-20 -4 -6)"/></g>
+  <g transform="translate(204 104)"><path d="M-15 1 C-16 -11 -3 -15 7 -13 C16 -10 17 1 13 8 C9 15 -3 16 -9 12 C-13 9 -15 6 -15 1Z" fill="#4cd4a6"/><ellipse cx="-4" cy="-6" rx="6.5" ry="3.8" fill="#fff" fill-opacity=".55" transform="rotate(-20 -4 -6)"/></g>
+  <g transform="translate(206 152)"><path d="M-15 1 C-15 -11 -2 -15 7 -12 C16 -9 17 2 12 9 C8 15 -3 16 -9 12 C-13 9 -15 6 -15 1Z" fill="#a78bfa"/><ellipse cx="-4" cy="-6" rx="6.5" ry="3.8" fill="#fff" fill-opacity=".55" transform="rotate(-20 -4 -6)"/></g>
+</g>
+
+<!-- 붓 -->
+<g filter="url(#bsh)" transform="rotate(42 150 170)">
+  <rect x="143" y="146" width="15" height="96" rx="7.5" fill="url(#handle)"/>
+  <rect x="146" y="156" width="3" height="76" rx="1.5" fill="#fff" fill-opacity=".25"/>
+  <rect x="142" y="120" width="17" height="30" rx="3" fill="url(#ferrule)" stroke="#6e6e76" stroke-opacity=".45" stroke-width=".8"/>
+  <path d="M142.5 121 C141 106 145 92 150.5 80 C156 92 160 106 158.5 121 Z" fill="url(#bristle)"/>
+  <path d="M148 117 C147 106 148.5 96 150.5 86" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</svg>

@@ -1,0 +1,283 @@
+"""캐릭터별 머리색·눈 색 바꾸기.
+- 머리: 캐릭터를 오려낸 뒤(애니 분할 AI), 정수리 머리카락 색을 기준으로 '이어진 머리카락'만 골라요.
+        얼굴 피부·옷은 피부/옷 색과 비교해서 빼요. '고른 색만' 모드면 그 색 계열만 바꿔요(예: 회색 브릿지는 그대로).
+- 눈:   얼굴 랜드마크의 눈 윤곽 안에서 색이 있는 홍채만 골라요(흰자·눈동자·속눈썹·피부 제외).
+- 색 바꾸는 방식: 명암(밝고 어두운 결)은 그대로 두고, 색상은 목표 색으로 옮기고, 채도·밝기는 목표 색에 맞춰 비율로 조정."""
+import numpy as np, cv2
+from head import _ss, _palette, _pdist, segment
+
+LEFT_EYE = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7]
+RIGHT_EYE = [263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249]
+FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+             148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
+
+
+def hex2rgb(hx):
+    hx = hx.lstrip('#')
+    return np.array([int(hx[i:i + 2], 16) / 255 for i in (0, 2, 4)], np.float32)
+
+
+def hsv(rgb):
+    return cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2HSV)      # H 0..360, S,V 0..1
+
+
+def from_hsv(h):
+    return np.clip(cv2.cvtColor(h.astype(np.float32), cv2.COLOR_HSV2RGB), 0, 1)
+
+
+def hue_dist(a, b):
+    return np.abs(((a - b + 180) % 360) - 180)
+
+
+def _poly(shape, pts, scale=(1, 1)):
+    pts = np.asarray(pts, np.float32); c = pts.mean(0)
+    pts = (pts - c) * np.array(scale, np.float32) + c
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.fillPoly(m, [np.round(pts).astype(np.int32)], 1)
+    return m
+
+
+# ------------------------------------------------------------------ 머리
+def hair_mask(rgb, L, alpha=None, src_hue=None, src_tol=30.0):
+    """(H,W) 0..1 머리카락 마스크. src_hue 가 있으면 정수리 대신 그 색으로 머리카락을 찾음(모자 써도 OK)."""
+    h, w = rgb.shape[:2]
+    if alpha is None:
+        alpha = segment((rgb * 255 + 0.5).astype(np.uint8))
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(chin - top))
+    up = (top - chin) / (fh + 1e-6); rt = np.array([-up[1], up[0]], np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    dx, dy = xx - chin[0], yy - chin[1]
+    u = np.abs(dx * rt[0] + dy * rt[1]) / fh
+    v = (dx * up[0] + dy * up[1]) / fh
+    lab = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2Lab)
+    # 머리카락 색: 정수리 / 피부 색: 볼·코 / 옷 색: 턱 한참 아래
+    Hs = hsv(rgb)
+    if src_hue is not None:
+        near = (1 - _ss((hue_dist(Hs[..., 0], src_hue) - src_tol) / 12.0)) * _ss((Hs[..., 1] - 0.15) / 0.12)
+        near_zone = near * ((v > 0.3) & (u < 1.4) & (alpha > 0.5))
+        hc = _palette(lab, near_zone > 0.6)
+    else:
+        hc = _palette(lab, (v > 1.05) & (u < 1.1) & (alpha > 0.6))
+    if hc is None:
+        return np.zeros((h, w), np.float32)
+    face_in = _poly((h, w), L[FACE_OVAL], (0.8, 0.8)) > 0
+    eyes_v = float(np.mean([((L[i] - chin) @ up) / fh for i in LEFT_EYE + RIGHT_EYE]))
+    sc = _palette(lab, face_in & (v < eyes_v - 0.08) & (v > 0.15) & (alpha > 0.6), k=3)
+    bc = _palette(lab, (v < -0.8) & (v > -2.0) & (u < 1.8) & (alpha > 0.6), k=4)
+    dh = _pdist(lab, hc)
+    m = 1 - _ss((dh - 10.0) / 8.0)
+    if sc is not None:
+        m = m * _ss((_pdist(lab, sc) - dh + 1.0) / 5.0)
+    if bc is not None:
+        m = m * _ss((_pdist(lab, bc) - dh + 2.0) / 6.0)
+    # 얼굴(눈썹 아래)은 머리카락 아님, 단 앞머리는 색이 머리카락이면 허용
+    face_low = (_poly((h, w), L[FACE_OVAL], (0.92, 0.92)) > 0) & (v < eyes_v + 0.05)
+    m = m * (1 - face_low * 0.85)
+    zone = (1 - _ss((u - 1.8) / 0.25)) * (1 - _ss(-v / 0.8)) * (1 - _ss((v - 2.8) / 0.3))
+    m = m * zone * np.clip(alpha * 1.4, 0, 1)
+    # 정수리 머리카락과 이어진 덩어리만
+    cand = (m > 0.45).astype(np.uint8)
+    r = max(2, int(round(fh * 0.012)))
+    cand_c = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    n, lab_cc = cv2.connectedComponents(cand_c, connectivity=8)
+    if src_hue is not None:
+        m = m * (1 - _ss((hue_dist(Hs[..., 0], src_hue) - src_tol - 10) / 15.0))
+        # 머리카락이 피부보다 확실히 쨍하면(주황 머리 vs 햇빛 받은 피부) 채도로 피부를 걸러냄
+        S = Hs[..., 1]
+        crown = (m > 0.5) & (v > 0.9) & (u < 0.9)
+        cheek = face_in & (v < eyes_v - 0.08) & (v > 0.15) & (alpha > 0.6)
+        if crown.sum() > 50 and cheek.sum() > 50:
+            s_hair, s_skin = float(np.median(S[crown])), float(np.percentile(S[cheek], 80))
+            if s_hair - s_skin > 0.1:
+                cut = (s_hair + s_skin) / 2
+                m = m * _ss((S - cut + 0.04) / 0.08)
+        cand = (m > 0.45).astype(np.uint8)
+        cand_c = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        n, lab_cc = cv2.connectedComponents(cand_c, connectivity=8)
+        seed = (v > 0.5) & (u < 1.0) & (cand_c > 0)
+    else:
+        seed = (v > 1.0) & (u < 1.2) & (cand_c > 0)
+    ids = np.unique(lab_cc[seed]); ids = ids[ids > 0]
+    kept = np.isin(lab_cc, ids).astype(np.float32)
+    kept = cv2.dilate(kept, np.ones((3, 3), np.uint8))
+    out = np.clip(m * 1.25, 0, 1) * kept
+    return cv2.GaussianBlur(out.astype(np.float32), (0, 0), 0.8)
+
+
+# ------------------------------------------------------------------ 눈
+def eye_mask(rgb, L):
+    """(H,W) 0..1 홍채 마스크"""
+    h, w = rgb.shape[:2]
+    H = hsv(rgb)
+    hue, sat, val = H[..., 0], H[..., 1], H[..., 2]
+    lab = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2Lab)
+    face_in = _poly((h, w), L[FACE_OVAL], (0.75, 0.75)) > 0
+    eyes = np.zeros((h, w), np.uint8)
+    for idx in (LEFT_EYE, RIGHT_EYE):
+        eyes |= _poly((h, w), L[idx], (1.2, 1.7))
+    skin_sel = face_in & (eyes == 0)
+    sc = _palette(lab, skin_sel, k=3)
+    out = np.zeros((h, w), np.float32)
+    for idx in (LEFT_EYE, RIGHT_EYE):
+        pts = L[idx]
+        if np.ptp(pts[:, 0]) < 6:
+            continue
+        roi = _poly((h, w), pts, (1.2, 1.7)).astype(bool)
+        colored = _ss((sat - 0.12) / 0.12) * _ss((val - 0.14) / 0.12) * (1 - _ss((val - 0.97) / 0.03) * (sat < 0.15))
+        m = colored * roi
+        if sc is not None:
+            m = m * _ss((_pdist(lab, sc) - 8.0) / 6.0)          # 눈두덩·피부 빼기
+        sel = m > 0.5
+        if sel.sum() < 6:
+            continue
+        # 홍채의 대표 색상에서 너무 먼 색(속눈썹 색, 배경)은 제외
+        hh = hue[sel]
+        ang = np.deg2rad(hh)
+        h0 = np.rad2deg(np.arctan2(np.sin(ang).mean(), np.cos(ang).mean())) % 360
+        m = m * (1 - _ss((hue_dist(hue, h0) - 35) / 25))
+        frac = (m > 0.5).sum() / max(roi.sum(), 1)
+        if frac > 0.75:            # 눈 영역이 통째로 같은 색 = 눈을 잘못 잡음(배경/옷)
+            continue
+        out = np.maximum(out, m.astype(np.float32))
+    return cv2.GaussianBlur(out, (0, 0), 0.8)
+
+
+# ------------------------------------------------------------------ 색 바꾸기
+def recolor(rgb, mask, target_hex, strength=1.0, src_hue=None, src_tol=30.0, keep_light=0.0):
+    """mask 영역을 목표 색으로. src_hue 가 있으면 그 색 계열만 바꿈.
+    keep_light: 0 이면 밝기도 목표 색에 맞추고, 1 이면 원래 밝기 유지."""
+    if mask is None or mask.max() < 0.05:
+        return rgb, mask
+    H = hsv(rgb)
+    m = mask.copy()
+    if src_hue is not None:
+        m = m * (1 - _ss((hue_dist(H[..., 0], src_hue) - src_tol) / 12.0)) * _ss((H[..., 1] - 0.08) / 0.1)
+    sel = m > 0.5
+    if sel.sum() < 10:
+        return rgb, m
+    tgt = hsv(hex2rgb(target_hex)[None, None])[0, 0]
+    sat_px = sel & (H[..., 1] > 0.15)
+    if sat_px.sum() > 10:
+        ang = np.deg2rad(H[..., 0][sat_px])
+        h0 = np.rad2deg(np.arctan2(np.sin(ang).mean(), np.cos(ang).mean())) % 360
+    else:
+        h0 = tgt[0]
+    s0 = max(float(np.median(H[..., 1][sel])), 0.05)
+    v0 = max(float(np.median(H[..., 2][sel])), 0.05)
+    N = H.copy()
+    N[..., 0] = (H[..., 0] + (tgt[0] - h0)) % 360
+    N[..., 1] = np.clip(H[..., 1] * (tgt[1] / s0), 0, 1)
+    vk = (tgt[2] / v0) * (1 - keep_light) + keep_light
+    N[..., 2] = np.clip(H[..., 2] * vk, 0, 1)
+    new = from_hsv(N)
+    a = (np.clip(m, 0, 1) * strength)[..., None]
+    return rgb * (1 - a) + new * a, m
+
+
+def apply_profile(rgb, L, prof, alpha=None):
+    """prof: {hair:{on, color, strength, mode('all'|'pick'), src_hue, src_tol}, eyes:{on, color, strength}}
+    반환 (rgb, masks dict)"""
+    masks = {}
+    if L is None or not prof:
+        return rgb, masks
+    hp = prof.get('hair') or {}
+    if hp.get('on') and hp.get('color'):
+        src = float(hp['src_hue']) if hp.get('mode') == 'pick' and hp.get('src_hue') is not None else None
+        hm = hair_mask(rgb, L, alpha, src, float(hp.get('src_tol', 30)))
+        rgb, used = recolor(rgb, hm, hp['color'], float(hp.get('strength', 1)), src, float(hp.get('src_tol', 30)),
+                            keep_light=float(hp.get('keep_light', 0.0)))
+        masks['hair'] = used
+    rules = [c for c in (prof.get('clothes') or []) if c.get('on', True) and c.get('src') and c.get('color')]
+    if rules and alpha is not None:
+        base = rgb.copy()            # 마스크는 전부 원본 색으로 계산 (규칙끼리 서로 영향 X)
+        cms = [clothes_mask(base, L, alpha, c['src'], float(c.get('tol', 22))) for c in rules]
+        acc = None
+        for c, cm in zip(rules, cms):
+            if acc is not None:
+                cm = cm * (1 - acc)  # 앞 규칙이 이미 바꾼 곳은 건드리지 않음
+            rgb = rgb + (recolor_lab(base, cm, c['src'], c['color'], float(c.get('strength', 1))) - base)
+            acc = cm if acc is None else np.maximum(acc, cm)
+        if acc is not None:
+            masks['clothes'] = acc
+    ep = prof.get('eyes') or {}
+    if ep.get('on') and ep.get('color'):
+        em = eye_mask(rgb, L)
+        rgb, used = recolor(rgb, em, ep['color'], float(ep.get('strength', 1)), keep_light=0.6)
+        masks['eyes'] = used
+    return rgb, masks
+
+
+def character_of(path, names):
+    """파일 이름 앞부분(캐릭터_상황) 또는 폴더 이름으로 캐릭터 찾기"""
+    import os
+    base = os.path.basename(path)
+    head = base.split('_')[0]
+    if head in names:
+        return head
+    for part in reversed(os.path.normpath(os.path.dirname(path)).split(os.sep)):
+        if part in names:
+            return part
+    for n in sorted(names, key=len, reverse=True):
+        if base.startswith(n):
+            return n
+    return None
+
+
+# ------------------------------------------------------------------ 옷
+def _lab(rgb):
+    return cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2Lab)
+
+
+def clothes_mask(rgb, L, alpha, src_hex, tol=22.0):
+    """캐릭터 몸(턱 아래)에서 src 색과 비슷한 곳. 얼굴·피부·배경 제외."""
+    h, w = rgb.shape[:2]
+    lab = _lab(rgb)
+    src = _lab(hex2rgb(src_hex)[None, None])[0, 0]
+    # 밝기 차이(그림자·하이라이트)는 덜 따지고, 색 차이를 주로 봄
+    # 색 있는 옷은 밝기 차이(주름 그림자)를 덜 따지고, 흰/회/검 옷은 밝기로 구분
+    src_c = float(np.hypot(src[1], src[2]))
+    lw = 0.45 if src_c > 15 else 0.45 + 0.5 * (1 - src_c / 15)
+    d = np.sqrt(((lab[..., 0] - src[0]) * lw) ** 2 + (lab[..., 1] - src[1]) ** 2 + (lab[..., 2] - src[2]) ** 2)
+    m = 1 - _ss((d - tol) / 8.0)
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(chin - top))
+    up = (top - chin) / (fh + 1e-6)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    v = ((xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]) / fh
+    # 얼굴은 제외 (일자로 자르지 않고 얼굴 윤곽만 빼서 옷깃·어깨는 높이 상관없이 포함)
+    face_ex = _poly((h, w), L[FACE_OVAL], (1.08, 1.05)).astype(np.float32)
+    face_ex = cv2.GaussianBlur(face_ex, (0, 0), max(1.5, fh * 0.02))
+    m = m * (1 - face_ex)
+    # 머리(눈 높이 위, 머리 폭 안)는 제외: 옷과 비슷한 색 머리카락·모자가 같이 바뀌지 않게
+    rt = np.array([-up[1], up[0]], np.float32)
+    u = np.abs((xx - chin[0]) * rt[0] + (yy - chin[1]) * rt[1]) / fh
+    head_zone = _ss((v - 0.45) / 0.15) * (1 - _ss((u - 1.25) / 0.2))
+    m = m * (1 - head_zone)
+    # 피부 제외
+    face_in = _poly((h, w), L[FACE_OVAL], (0.8, 0.8)) > 0
+    sc = _palette(lab, face_in & (alpha > 0.6) & (v > 0.15) & (v < 0.6), k=3)
+    if sc is not None:
+        m = m * _ss((_pdist(lab, sc) - 7.0) / 5.0)
+    m = m * np.clip(alpha * 1.3, 0, 1)
+    m = cv2.morphologyEx(m.astype(np.float32), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    return cv2.GaussianBlur(m, (0, 0), 0.8)
+
+
+def recolor_lab(rgb, mask, src_hex, target_hex, strength=1.0):
+    """Lab 에서 원래 색 → 목표 색 만큼 옮김 (주름·그림자 명암은 유지). 흰 옷·검은 옷도 됨."""
+    if mask is None or mask.max() < 0.05:
+        return rgb
+    lab = _lab(rgb)
+    s = _lab(hex2rgb(src_hex)[None, None])[0, 0]
+    t = _lab(hex2rgb(target_hex)[None, None])[0, 0]
+    out = lab.copy()
+    # 밝기: 원래 옷 밝기 범위를 목표 밝기 쪽으로 (어두운 옷 → 밝은 옷도 명암 유지)
+    gain = 1.0 if s[0] < 5 else np.clip(t[0] / max(s[0], 1), 0.5, 2.0)
+    out[..., 0] = np.clip(t[0] + (lab[..., 0] - s[0]) * (0.5 + 0.5 * gain), 0, 100)
+    # 색: 원래 색에서 벗어난 정도(빛·반사)는 유지하고 중심만 목표 색으로
+    out[..., 1] = t[1] + (lab[..., 1] - s[1]) * 0.6
+    out[..., 2] = t[2] + (lab[..., 2] - s[2]) * 0.6
+    new = np.clip(cv2.cvtColor(out.astype(np.float32), cv2.COLOR_Lab2RGB), 0, 1)
+    a = (np.clip(mask, 0, 1) * strength)[..., None]
+    return rgb * (1 - a) + new * a

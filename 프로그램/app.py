@@ -1,0 +1,601 @@
+"""보정 작업실 — 색감 보정 + 2배 AI 확대 (데스크톱 앱).
+실행: python app.py   (또는 '보정 작업실 실행.bat')"""
+import os, sys, io, json, base64, threading, time, traceback, subprocess
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import core
+
+SETTINGS = os.path.join(HERE, '설정.json')
+import updater
+APP_VERSION = updater.local_info().get('version', '0.0.0')
+_NOA = dict(hair=dict(on=True, color='#673b30', strength=1.0, mode='pick', src_hue=25.0, src_tol=30.0),
+            eyes=dict(on=True, color='#8fc4ca', strength=1.0))
+_SHEP = dict(hair=dict(on=False, color='#2b2b33', strength=1.0, mode='all', src_hue=None, src_tol=30.0),
+             eyes=dict(on=True, color='#4884cf', strength=1.0))
+DEFAULT_COLORS = {'노아': _NOA, '노이': _NOA, '셰퍼드': _SHEP, '하운드': _SHEP}
+
+
+def _b64jpg(im, q=88):
+    buf = io.BytesIO()
+    im.convert('RGB').save(buf, 'JPEG', quality=q)
+    return 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+
+def _load_settings():
+    try:
+        with open(SETTINGS, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+class Api:
+    def __init__(self):
+        self._win = None
+        self._engine = core.Engine()
+        self._sources = []          # [{id, path, name, files, on}]
+        self._next_id = 1
+        self._thumbs = {}
+        self._prev = {}             # path -> (float rgb, before data url)
+        self._cancel = threading.Event()
+        self._running = False
+        self._settings = _load_settings()
+        self._lock = threading.Lock()
+        self._max = False
+        self._crop_cache = {}
+
+    # ---------------------------------------------------------- 상태
+    def get_state(self):
+        s = self._settings
+        return dict(
+            version=APP_VERSION,
+            presets={k: core.clean_params(v) for k, v in core.PRESETS.items()},
+            user_presets={k: core.clean_params(v) for k, v in s.get('user_presets', {}).items()},
+            last=s.get('last', {}),
+            colors=s.get('colors', DEFAULT_COLORS),
+        )
+
+    def save_last(self, data):
+        self._settings['last'] = data
+        self._write()
+
+    def _write(self):
+        try:
+            with open(SETTINGS, 'w', encoding='utf-8') as f:
+                json.dump(self._settings, f, ensure_ascii=False, indent=1)
+        except Exception:
+            pass
+
+    def save_preset(self, name, params):
+        name = (name or '').strip()
+        if not name:
+            return False
+        self._settings.setdefault('user_presets', {})[name] = core.clean_params(params)
+        self._write()
+        return True
+
+    def delete_preset(self, name):
+        self._settings.get('user_presets', {}).pop(name, None)
+        self._write()
+        return True
+
+    def device(self):
+        try:
+            return self._engine.upscaler().device
+        except Exception as e:
+            return f'사용 불가 ({e})'
+
+    # ---------------------------------------------------------- 소스
+    def _sources_view(self):
+        return [dict(id=s['id'], path=s['path'], name=s['name'], count=len(s['files']), on=s['on'],
+                     is_file=os.path.isfile(s['path'])) for s in self._sources]
+
+    def add_paths(self, paths, recursive=True):
+        for p in paths or []:
+            p = os.path.normpath(p)
+            if not os.path.exists(p) or any(s['path'] == p for s in self._sources):
+                continue
+            files = core.list_images(p, recursive)
+            if not files:
+                continue
+            self._sources.append(dict(id=self._next_id, path=p, name=os.path.basename(p) or p, files=files, on=True))
+            self._next_id += 1
+        return self._sources_view()
+
+    def rescan(self, recursive=True):
+        for s in self._sources:
+            s['files'] = core.list_images(s['path'], recursive)
+        return self._sources_view()
+
+    def pick_folder(self, recursive=True):
+        import webview
+        r = self._win.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=True)
+        return self.add_paths(list(r) if r else [], recursive)
+
+    def pick_files(self, recursive=True):
+        import webview
+        r = self._win.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                                         file_types=('이미지 (*.webp;*.png;*.jpg;*.jpeg)',))
+        return self.add_paths(list(r) if r else [], recursive)
+
+    def pick_out_dir(self):
+        import webview
+        r = self._win.create_file_dialog(webview.FileDialog.FOLDER)
+        return r[0] if r else None
+
+    def remove_source(self, sid):
+        self._sources = [s for s in self._sources if s['id'] != sid]
+        return self._sources_view()
+
+    def toggle_source(self, sid, on):
+        for s in self._sources:
+            if s['id'] == sid:
+                s['on'] = bool(on)
+        return self._sources_view()
+
+    def list_files(self, sid):
+        for s in self._sources:
+            if s['id'] == sid:
+                root = s['path'] if os.path.isdir(s['path']) else os.path.dirname(s['path'])
+                return [dict(path=f, name=os.path.basename(f), rel=os.path.relpath(f, root)) for f in s['files']]
+        return []
+
+    def suggest_version(self, recursive=True):
+        roots = [s['path'] for s in self._sources if s['on']]
+        return core.next_version(roots, recursive) if roots else '1.0.0'
+
+    # ---------------------------------------------------------- 미리보기
+    def thumb(self, path):
+        if path in self._thumbs:
+            return self._thumbs[path]
+        try:
+            im = Image.open(path)
+            im.draft('RGB', (320, 320))
+            im = im.convert('RGB')
+            im.thumbnail((240, 240), Image.BILINEAR)
+            url = _b64jpg(im, 80)
+        except Exception:
+            url = ''
+        self._thumbs[path] = url
+        return url
+
+    def pick_hue(self, path, fx_, fy_):
+        """미리보기 이미지에서 (비율 좌표) 주변 색의 색상(hue) 반환"""
+        c = self._prev.get(path)
+        if not c:
+            return None
+        import recolor
+        h, w = c['rgb'].shape[:2]
+        x, y = int(fx_ * w), int(fy_ * h)
+        r = max(2, w // 300)
+        patch = c['rgb'][max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
+        H = recolor.hsv(patch.reshape(-1, 1, 3)).reshape(-1, 3)
+        H = H[H[:, 1] > 0.12] if (H[:, 1] > 0.12).any() else H
+        ang = np.deg2rad(H[:, 0])
+        hue = float(np.rad2deg(np.arctan2(np.sin(ang).mean(), np.cos(ang).mean())) % 360)
+        rgbm = np.median(patch.reshape(-1, 3), 0)
+        return dict(hue=hue, hex='#%02x%02x%02x' % tuple(int(v * 255 + 0.5) for v in rgbm))
+
+    def who(self, path, names):
+        import recolor
+        return recolor.character_of(path, names)
+
+    def save_colors(self, colors):
+        self._settings['colors'] = colors
+        self._write()
+        return True
+
+    # ---------------------------------------------------------- 업데이트
+    def check_update(self):
+        return updater.check()
+
+    def apply_update(self):
+        if self._running:
+            return dict(ok=False, error='처리 중에는 업데이트할 수 없어요')
+        def run():
+            r = updater.apply(lambda m: self._push('onUpdateProgress', m))
+            self._push('onUpdateDone', r)
+        threading.Thread(target=run, daemon=True).start()
+        return dict(ok=True)
+
+    def restart_app(self):
+        try:
+            updater.restart()
+        finally:
+            threading.Thread(target=self._win.destroy, daemon=True).start()
+
+    def head_status(self):
+        return dict(ok=core.head_available())
+
+    # ---------------------------------------------------------- 자르기
+    def crop_view(self, path, maxw=1600):
+        try:
+            c = self._crop_cache.get(path)
+            if c is None:
+                import face
+                im = Image.open(path).convert('RGB')
+                W, H = im.size
+                L = face.landmarks(im)
+                fc = core.face_box(L) if L is not None else None
+                sm = im if W <= maxw else im.resize((maxw, round(H * maxw / W)), Image.LANCZOS)
+                c = dict(img=_b64jpg(sm, 85), W=W, H=H, face=fc)
+                if len(self._crop_cache) > 40:
+                    self._crop_cache.pop(next(iter(self._crop_cache)))
+                self._crop_cache[path] = c
+            return c
+        except Exception as e:
+            return dict(error=str(e))
+
+    def start_crop(self, overrides, opts):
+        if self._running:
+            return False
+        jobs = []
+        for s in self._sources:
+            if s['on']:
+                jobs += [(f, s['path']) for f in s['files']]
+        if not jobs:
+            return False
+        self._cancel.clear(); self._running = True
+        threading.Thread(target=self._run_crop, args=(jobs, overrides or {}, opts), daemon=True).start()
+        return True
+
+    def _run_crop(self, jobs, overrides, o):
+        from concurrent.futures import ThreadPoolExecutor
+        import face
+        FW, FH = int(o['fw']), int(o['fh'])
+        tag = f'_{FW}x{FH}'
+        st = dict(n=0, total=len(jobs), done=0, skipped=0, failed=0, current='', eta=None, elapsed=0, errors=[], noface_files=[])
+        t0 = time.time(); lk = threading.Lock(); last = [0.0]
+
+        def one(job):
+            src, root = job
+            if self._cancel.is_set():
+                return
+            try:
+                im, meta = core.open_image(src)
+                W, H = im.size
+                c = overrides.get(src)
+                if c:
+                    c = core.clamp_crop(W, H, FW, FH, c)
+                else:
+                    L = face.landmarks(im.convert('RGB'))
+                    fc = core.face_box(L) if L is not None else None
+                    if fc is None:
+                        with lk: st['noface_files'].append(os.path.relpath(src, root if os.path.isdir(root) else os.path.dirname(root)))
+                    c = core.auto_crop(W, H, fc, FW, FH, o.get('mode', 'native'), float(o.get('frac', 0.5)), float(o.get('vpos', 0.5)))
+                out = core.do_crop(im, c, FW, FH)
+                if os.path.isdir(root):
+                    dst = os.path.join(root.rstrip('\\/') + tag, os.path.relpath(src, root))
+                else:
+                    dst = os.path.join(os.path.dirname(root).rstrip('\\/') + tag, os.path.basename(src))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                core.save_image(out, dst, meta, True)
+                kind = 'done'
+            except Exception as e:
+                kind = 'failed'
+                with lk: st['errors'].append(f'{os.path.basename(src)}: {e}')
+            with lk:
+                st[kind] += 1; st['n'] += 1; st['current'] = os.path.basename(src)
+                el = time.time() - t0; st['elapsed'] = el; st['eta'] = el / st['n'] * (st['total'] - st['n'])
+                if time.time() - last[0] > 0.25:
+                    last[0] = time.time(); self._push('onProgress', {k: st[k] for k in ('n', 'total', 'done', 'skipped', 'failed', 'current', 'eta', 'elapsed')})
+        try:
+            self._push('onProgress', dict(st, current='준비 중…'))
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                list(ex.map(one, jobs))
+            root = jobs[0][1]
+            st['open'] = (root.rstrip('\\/') + tag) if os.path.isdir(root) else os.path.dirname(root).rstrip('\\/') + tag
+            st['cancelled'] = self._cancel.is_set(); st['elapsed'] = time.time() - t0
+            self._push('onFinished', st)
+        except Exception as e:
+            self._push('onFinished', dict(error=str(e)))
+        finally:
+            self._running = False
+
+    # ---------------------------------------------------------- 이름 정리
+    def rename_preview(self):
+        files = []
+        for s in self._sources:
+            if s['on']:
+                files += s['files']
+        return core.rename_plan(files)
+
+    def rename_apply(self, recursive=True):
+        plan = [p for p in self.rename_preview() if p['status'] == 'ok']
+        done, errors = [], []
+        for p in plan:
+            dst = os.path.join(p['dir'], p['new'])
+            try:
+                os.rename(p['path'], dst); done.append([p['path'], dst])
+            except Exception as e:
+                errors.append(f"{p['old']}: {e}")
+        if done:
+            log = os.path.join(HERE, '이름정리_기록')
+            os.makedirs(log, exist_ok=True)
+            with open(os.path.join(log, time.strftime('%Y%m%d_%H%M%S') + '.json'), 'w', encoding='utf-8') as f:
+                json.dump(done, f, ensure_ascii=False, indent=0)
+        self._thumbs.clear(); self._prev.clear(); self._crop_cache.clear()
+        return dict(done=len(done), errors=errors, sources=self.rescan(recursive))
+
+    def rename_undo(self, recursive=True):
+        log = os.path.join(HERE, '이름정리_기록')
+        fs = sorted(f for f in os.listdir(log) if f.endswith('.json')) if os.path.isdir(log) else []
+        if not fs:
+            return dict(done=0, errors=['되돌릴 기록이 없어요'], sources=self._sources_view())
+        path = os.path.join(log, fs[-1])
+        pairs = json.load(open(path, encoding='utf-8'))
+        n, errors = 0, []
+        for old, new in reversed(pairs):
+            try:
+                if os.path.exists(old):
+                    errors.append(f'{os.path.basename(old)}: 같은 이름이 이미 있어서 건너뜀'); continue
+                os.rename(new, old); n += 1
+            except Exception as e:
+                errors.append(f'{os.path.basename(new)}: {e}')
+        os.replace(path, path + '.되돌림')
+        self._thumbs.clear(); self._prev.clear(); self._crop_cache.clear()
+        return dict(done=n, errors=errors, sources=self.rescan(recursive))
+
+    def has_rename_log(self):
+        log = os.path.join(HERE, '이름정리_기록')
+        return os.path.isdir(log) and any(f.endswith('.json') for f in os.listdir(log))
+
+    def nose_status(self):
+        ok = core.nose_available()
+        return dict(ok=ok, why=None if ok else core._NOSE_ERR)
+
+    def preview(self, path, params, maxw=1600, want_before=False, fx=None):
+        """fx: {nose, nose_amt, nose_sens, show_mask}"""
+        try:
+            with self._lock:
+                if path not in self._prev:
+                    im = Image.open(path).convert('RGB')
+                    W, H = im.size
+                    if W > maxw:
+                        im = im.resize((maxw, round(H * maxw / W)), Image.LANCZOS)
+                    self._prev = {k: v for k, v in list(self._prev.items())[-6:]}
+                    self._prev[path] = dict(rgb=np.asarray(im, np.float32) / 255.0, before=_b64jpg(im), size=(W, H), im=im)
+                c = self._prev[path]
+            rgb = c['rgb']
+            fx = fx or {}
+            nose_info, mask, color_mask, who = None, None, None, None
+            colors = fx.get('colors') or {}
+            if colors and core.nose_available():
+                import recolor, face
+                who = recolor.character_of(path, list(colors))
+                prof = colors.get(who) if who else None
+                has_cloth = any(c.get('on', True) for c in (prof or {}).get('clothes') or [])
+                if prof and ((prof.get('hair') or {}).get('on') or (prof.get('eyes') or {}).get('on') or has_cloth):
+                    if 'L' not in c:
+                        c['L'] = face.landmarks(c['im'])
+                    if c['L'] is not None:
+                        al = None
+                        if ((prof.get('hair') or {}).get('on') or has_cloth) and core.head_available():
+                            import head
+                            if 'alpha' not in c:
+                                c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
+                            al = c['alpha']
+                        elif (prof.get('hair') or {}).get('on'):
+                            prof = dict(prof, hair=dict(prof['hair'], on=False))
+                        rgb, ms = recolor.apply_profile(rgb, c['L'], prof, al)
+                        if ms:
+                            color_mask = np.max(np.stack([(m > 0.5).astype(np.float32) for m in ms.values()]), 0)
+            if fx.get('nose') and core.nose_available():
+                import nose, face
+                if 'L' not in c:
+                    c['L'] = face.landmarks(c['im'])
+                if c['L'] is None:
+                    nose_info = 'noface'
+                else:
+                    rgb, mask, n = nose.remove_shine(rgb, c['L'], float(fx.get('nose_amt', 1)), float(fx.get('nose_sens', 1)))
+                    nose_info = f'fixed:{n}' if mask is not None else 'none'
+            head_info = None
+            if fx.get('head') and float(fx.get('head_amt', 0)) > 0 and core.head_available():
+                import head, face
+                if 'L' not in c:
+                    c['L'] = face.landmarks(c['im'])
+                if c['L'] is None:
+                    head_info = 'noface'
+                else:
+                    if 'alpha' not in c:
+                        c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
+                    rgb, _ = head.shrink(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'])
+                    head_info = 'done'
+            if fx.get('widen') and float(fx.get('widen_amt', 0)) > 0 and core.head_available():
+                import head, face
+                if 'L' not in c:
+                    c['L'] = face.landmarks(c['im'])
+                if c['L'] is not None:
+                    al = c.get('alpha') if not head_info == 'done' else None
+                    rgb, _ = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
+            p = core.clean_params(params)
+            out = rgb if core.is_identity(p) else core.grade(rgb, p)
+            nose_only = mask
+            if color_mask is not None and fx.get('show_mask'):
+                mask = color_mask if mask is None else np.maximum(mask, color_mask)
+            if mask is not None and fx.get('show_mask'):
+                import cv2
+                hard = (mask > 0.3).astype(np.uint8)
+                k = max(2, round(rgb.shape[1] / 600))
+                edge = cv2.dilate(hard, np.ones((2 * k + 1, 2 * k + 1), np.uint8)) - cv2.dilate(hard, np.ones((3, 3), np.uint8))
+                ys, xs = np.nonzero(hard)
+                out = out.copy()
+                out[edge > 0] = [1.0, 0.18, 0.25]
+                if len(xs):   # 작은 점이라 잘 보이게 바깥에 원도 그림
+                    import cv2 as _c
+                    o8 = (out * 255).astype(np.uint8)
+                    hard_n = (nose_only > 0.3).astype(np.uint8) if nose_only is not None else np.zeros_like(hard)
+                    n_, lab_, st_, cen_ = _c.connectedComponentsWithStats(hard_n, 8)
+                    small = (rgb.shape[0] * rgb.shape[1]) * 0.002     # 코 광택 같은 작은 점만 동그라미
+                    for i in range(1, n_):
+                        if st_[i, 4] > small:
+                            continue
+                        r = int(max(st_[i, 2], st_[i, 3]) / 2 + 8 * k)
+                        _c.circle(o8, tuple(int(v) for v in cen_[i]), r, (255, 46, 64), max(1, k))
+                    out = o8.astype(np.float32) / 255
+            after = _b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)))
+            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who)
+        except Exception as e:
+            return dict(error=str(e))
+
+    # ---------------------------------------------------------- 배치
+    def start(self, params, opts):
+        if self._running:
+            return False
+        jobs = []
+        for s in self._sources:
+            if s['on']:
+                jobs += [(f, s['path']) for f in s['files']]
+        if not jobs:
+            return False
+        self._cancel.clear()
+        self._running = True
+        threading.Thread(target=self._run, args=(jobs, params, opts), daemon=True).start()
+        return True
+
+    def cancel(self):
+        self._cancel.set()
+        return True
+
+    def _push(self, fn, data):
+        try:
+            self._win.evaluate_js(f'{fn}({json.dumps(data, ensure_ascii=False)})')
+        except Exception:
+            pass
+
+    def _run(self, jobs, params, opts):
+        last = [0.0]
+
+        def prog(st):
+            now = time.time()
+            if now - last[0] > 0.25 or st['n'] == st['total']:
+                last[0] = now
+                self._push('onProgress', {k: st[k] for k in ('n', 'total', 'done', 'skipped', 'failed', 'current', 'eta', 'elapsed', 'nose_fixed', 'nose_noface', 'head_done', 'widen_done', 'recolored')})
+        try:
+            self._push('onProgress', dict(n=0, total=len(jobs), done=0, skipped=0, failed=0, current='준비 중…', eta=None, elapsed=0))
+            st = self._engine.run_batch(jobs, params, opts, prog, self._cancel)
+            root = jobs[0][1]
+            if opts.get('mode') == 'inplace':
+                st['open'] = root if os.path.isdir(root) else os.path.dirname(root)
+            else:
+                st['open'] = os.path.dirname(core.out_path_for(jobs[0][0], root, 'new', opts.get('out_dir'))) if os.path.isfile(root) \
+                    else (os.path.join(opts['out_dir'], os.path.basename(root)) if opts.get('out_dir') else root.rstrip('\\/') + '_보정')
+            st.pop('t0', None)
+            self._push('onFinished', st)
+        except Exception as e:
+            self._push('onFinished', dict(error=str(e), trace=traceback.format_exc()))
+        finally:
+            self._running = False
+
+    def open_folder(self, path):
+        if path and os.path.exists(path):
+            if sys.platform == 'win32':
+                os.startfile(path)
+            else:
+                subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', path])
+        return True
+
+    # ---------------------------------------------------------- 창
+    def win_close(self):
+        self._cancel.set()
+        threading.Thread(target=self._win.destroy, daemon=True).start()
+
+    def win_min(self):
+        self._win.minimize()
+
+    def win_max(self):
+        if self._max:
+            self._win.restore()
+        else:
+            self._win.maximize()
+        self._max = not self._max
+        return self._max
+
+    def win_resize(self, w, h):
+        self._win.resize(int(max(980, w)), int(max(640, h)))
+
+    def win_size(self):
+        return [self._win.width, self._win.height]
+
+
+def _app_identity():
+    """작업 표시줄에서 파이썬이 아니라 '보정 작업실' 로 보이게 (고정 가능)"""
+    if sys.platform != 'win32':
+        return
+    try:
+        import ctypes
+        from shortcut import APP_ID
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+    except Exception:
+        pass
+    try:   # 시작 메뉴 바로가기가 없으면 만들어둠 (작업 표시줄 고정이 이걸 씀)
+        import shortcut
+        d, s = shortcut.paths()
+        if not os.path.exists(s):
+            shortcut.make(s)
+    except Exception:
+        pass
+
+
+def _set_icon(win):
+    """창·작업 표시줄 아이콘"""
+    try:
+        import ctypes
+        hwnd = int(str(win.native.Handle.ToInt64()))
+        ico = os.path.join(HERE, 'icon.ico')
+        u32 = ctypes.windll.user32
+        u32.LoadImageW.restype = ctypes.c_void_p
+        big = u32.LoadImageW(None, ico, 1, 256, 256, 0x10)     # IMAGE_ICON, LR_LOADFROMFILE
+        small = u32.LoadImageW(None, ico, 1, 32, 32, 0x10)
+        u32.SendMessageW(ctypes.c_void_p(hwnd), 0x80, 1, ctypes.c_void_p(big))    # WM_SETICON, ICON_BIG
+        u32.SendMessageW(ctypes.c_void_p(hwnd), 0x80, 0, ctypes.c_void_p(small))  # ICON_SMALL
+    except Exception:
+        pass
+
+
+def _round_corners(win):
+    """윈도우 11: 둥근 모서리"""
+    try:
+        import ctypes
+        hwnd = int(str(win.native.Handle.ToInt64()))
+        pref = ctypes.c_int(2)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
+    except Exception:
+        pass
+
+
+def main():
+    _app_identity()
+    import webview
+    from webview.dom import DOMEventHandler
+    api = Api()
+    win = webview.create_window('보정 작업실', os.path.join(HERE, 'ui', 'index.html'), js_api=api,
+                                width=1360, height=860, min_size=(980, 640), frameless=True, easy_drag=False,
+                                background_color='#ECECEC', text_select=False)
+    api._win = win
+
+    def on_drop(e):
+        try:
+            files = e.get('dataTransfer', {}).get('files', [])
+            paths = [f.get('pywebviewFullPath') for f in files if f.get('pywebviewFullPath')]
+            if paths:
+                api._push('onDropped', paths)
+        except Exception:
+            pass
+
+    def bind(w):
+        _round_corners(w)
+        _set_icon(w)
+        noop = lambda e: None
+        w.dom.document.events.dragenter += DOMEventHandler(noop, True, True)
+        w.dom.document.events.dragover += DOMEventHandler(noop, True, True, debounce=500)
+        w.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
+
+    webview.start(bind, win, gui='edgechromium' if sys.platform == 'win32' else None, debug=False)
+
+
+if __name__ == '__main__':
+    main()

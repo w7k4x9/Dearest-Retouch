@@ -1,0 +1,296 @@
+"""머리 크기 줄이기.
+1) 캐릭터 영역을 애니 전용 분할 모델(isnetis)로 오려내고
+2) 턱 끝을 기준으로 머리 쪽만 작게 줄이고(목·몸으로 갈수록 자연스럽게 원래 크기)
+3) 머리가 줄어서 드러난 빈 배경은 LaMa 로 새로 채워요. 배경을 늘려서 채우지 않아서 직선이 휘지 않아요."""
+import os, threading
+import numpy as np, cv2
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SEG_MODEL = os.path.join(HERE, 'models', 'anime_seg.onnx')
+LAMA_MODEL = os.path.join(HERE, 'models', 'lama.onnx')
+_sess = {}
+_lock = threading.Lock()
+
+
+def available():
+    return os.path.exists(SEG_MODEL) and os.path.exists(LAMA_MODEL)
+
+
+def _session(path):
+    with _lock:
+        if path not in _sess:
+            import onnxruntime as ort
+            provs = [p for p in ('DmlExecutionProvider', 'CUDAExecutionProvider') if p in ort.get_available_providers()]
+            so = ort.SessionOptions()
+            s = None
+            for p in provs + ['CPUExecutionProvider']:
+                try:
+                    if p == 'DmlExecutionProvider':
+                        so.enable_mem_pattern = False
+                    s = ort.InferenceSession(path, so, providers=[p]); break
+                except Exception:
+                    continue
+            _sess[path] = (s, threading.Lock())
+        return _sess[path]
+
+
+def segment(rgb_u8, size=1024):
+    """캐릭터 알파 (H,W) float 0..1"""
+    s, lk = _session(SEG_MODEL)
+    h, w = rgb_u8.shape[:2]
+    r = size / max(h, w); nh, nw = int(h * r), int(w * r)
+    img = np.zeros((size, size, 3), np.float32)
+    ph, pw = (size - nh) // 2, (size - nw) // 2
+    img[ph:ph + nh, pw:pw + nw] = cv2.resize(rgb_u8, (nw, nh), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    with lk:
+        m = s.run(None, {'img': img.transpose(2, 0, 1)[None]})[0][0, 0]
+    return np.clip(cv2.resize(m[ph:ph + nh, pw:pw + nw], (w, h), interpolation=cv2.INTER_LINEAR), 0, 1)
+
+
+def inpaint(rgb, mask):
+    """rgb float 0..1, mask bool. 마스크 주변을 정사각형으로 잘라 512 로 LaMa 돌린 뒤 마스크 부분만 붙임."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return rgb
+    h, w = mask.shape
+    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+    side = int(max(x1 - x0, y1 - y0) * 1.6) + 32
+    side = min(side, max(h, w))
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    X0 = int(np.clip(cx - side // 2, 0, max(0, w - side))); Y0 = int(np.clip(cy - side // 2, 0, max(0, h - side)))
+    X1, Y1 = min(w, X0 + side), min(h, Y0 + side)
+    crop = rgb[Y0:Y1, X0:X1]; cm = mask[Y0:Y1, X0:X1].astype(np.float32)
+    ch, cw = crop.shape[:2]
+    im512 = cv2.resize(crop, (512, 512), interpolation=cv2.INTER_AREA)
+    m512 = (cv2.resize(cm, (512, 512), interpolation=cv2.INTER_LINEAR) > 0.01).astype(np.float32)
+    s, lk = _session(LAMA_MODEL)
+    with lk:
+        out = s.run(None, {'image': im512.transpose(2, 0, 1)[None].astype(np.float32), 'mask': m512[None, None]})[0][0]
+    out = out.transpose(1, 2, 0)
+    if out.max() > 2: out = out / 255.0
+    out = cv2.resize(np.clip(out, 0, 1).astype(np.float32), (cw, ch), interpolation=cv2.INTER_CUBIC)
+    soft = cv2.GaussianBlur(cm, (0, 0), 1.5)
+    soft = np.maximum(soft, cm)[..., None]
+    res = rgb.copy()
+    res[Y0:Y1, X0:X1] = crop * (1 - soft) + out * soft
+    return res
+
+
+def _ss(x):
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
+
+
+def _palette(lab, sel, k=6):
+    pts = lab[sel]
+    if len(pts) < 50:
+        return None
+    if len(pts) > 20000:
+        pts = pts[np.random.default_rng(0).choice(len(pts), 20000, replace=False)]
+    k = min(k, len(pts))
+    _, _, c = cv2.kmeans(pts.astype(np.float32), k, None,
+                         (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5), 2, cv2.KMEANS_PP_CENTERS)
+    return c
+
+
+def _pdist(lab, centers):
+    d = np.full(lab.shape[:2], 1e9, np.float32)
+    for c in centers:
+        d = np.minimum(d, np.linalg.norm((lab - c) * [0.6, 1, 1], axis=-1))
+    return d
+
+
+def _hair_match(rgb, alpha, sure_top, body):
+    """정수리 머리카락 색과 비슷하고, 몸(옷) 색보다는 머리카락 쪽에 더 가까운 곳 0..1"""
+    lab = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2Lab)
+    hc = _palette(lab, sure_top & (alpha > 0.6))
+    if hc is None:
+        return None
+    dh = _pdist(lab, hc)
+    m = 1 - _ss((dh - 9.0) / 8.0)
+    bc = _palette(lab, body & (alpha > 0.6))
+    if bc is not None:
+        db = _pdist(lab, bc)
+        m = m * _ss((db - dh + 2.0) / 6.0)          # 옷 색에 더 가까우면 제외
+    return cv2.morphologyEx(m.astype(np.float32), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+
+
+def weight_map(shape, L, rgb=None, alpha=None):
+    """머리 전체(얼굴+머리카락) = 1 로 똑같이 줄이고, 목 쪽으로만 서서히 0. 어깨·옷·손은 최대한 0.
+    - 확실한 구역: 눈썹 위로는 옆으로 넓게, 그 아래는 얼굴·귀 폭까지
+    - 애매한 구역(얼굴 옆 ~ 턱 아래 옆): 정수리 머리카락과 같은 색만 포함 (긴 옆머리 O, 어깨·옷깃 X)"""
+    h, w = shape
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(chin - top))
+    up = (top - chin) / (fh + 1e-6); rt = np.array([-up[1], up[0]], np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    dx, dy = xx - chin[0], yy - chin[1]
+    u = np.abs(dx * rt[0] + dy * rt[1]) / fh
+    v = (dx * up[0] + dy * up[1]) / fh
+    above = _ss((v + 0.02) / 0.1) * (1 - _ss((v - 2.6) / 0.3))
+    wide = _ss((v - 0.55) / 0.3)                                    # 눈썹 근처부터 넓게
+    width = 0.62 + 1.05 * wide
+    w_sure = (1 - _ss((u - width) / 0.2)) * above
+    w_neck = (1 - _ss(-v / 0.5)) * (1 - _ss((u - 0.28) / 0.18)) * (v <= 0.1)
+    wm = np.maximum(w_sure, w_neck)
+    if rgb is not None and alpha is not None:
+        sure_top = (v > 1.05) & (u < 1.1)
+        body = (v < -0.8) & (v > -2.0) & (u < 1.8)
+        hm = _hair_match(rgb, alpha, sure_top, body)
+        if hm is not None:
+            zone = (1 - _ss((u - 1.6) / 0.25)) * (1 - _ss(-v / 0.6)) * (1 - _ss((v - 2.6) / 0.3))
+            # 정수리 머리카락과 '이어진' 덩어리만: 옷처럼 색만 비슷하고 떨어진 건 제외
+            cand = ((hm > 0.5) & (alpha > 0.5) & (zone > 0.05)).astype(np.uint8)
+            r = max(2, int(round(fh * 0.015)))
+            cand_e = cv2.erode(cand, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+            n, lab_cc = cv2.connectedComponents(cand_e, connectivity=4)
+            seed = (w_sure > 0.8) & (v > 0.6) & (cand_e > 0)
+            keep_ids = np.unique(lab_cc[seed]); keep_ids = keep_ids[keep_ids > 0]
+            kept = np.isin(lab_cc, keep_ids).astype(np.uint8)
+            kept = cv2.dilate(kept, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 3, 2 * r + 3))) & cand
+            # 머리카락 끝(배경과 섞여 색이 애매한 가닥)까지: 이어진 덩어리 둘레로 조금 더
+            r2 = max(3, int(round(fh * 0.03)))
+            fringe = cv2.dilate(kept, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r2 + 1, 2 * r2 + 1)))
+            kept = np.maximum(kept, fringe & ((alpha > 0.08) & (zone > 0.3)).astype(np.uint8))
+            hm = np.maximum(hm, kept.astype(np.float32))
+            # 목 높이 아래 옆쪽은 머리카락이 이어질 때만, 그래도 어깨 넓이 밖은 제외
+            wm = np.maximum(wm, kept.astype(np.float32) * hm * zone)
+    return wm.astype(np.float32), chin, fh
+
+
+def shrink(rgb, L, amount, alpha=None):
+    """rgb float32 0..1, L 랜드마크, amount 0..0.3 (줄이는 비율). 반환 (결과, 정보 dict)"""
+    if L is None or amount <= 0.001:
+        return rgb, None
+    h, w = rgb.shape[:2]
+    u8 = (rgb * 255 + 0.5).astype(np.uint8)
+    if alpha is None:
+        alpha = segment(u8)
+    wm, a, fh = weight_map((h, w), L, rgb, alpha)
+    wm = wm * np.clip(cv2.dilate(alpha, np.ones((5, 5), np.uint8)) * 1.5, 0, 1)   # 캐릭터 영역 안에서만
+    # 목 쪽 전환(턱 아래)만 부드럽게 두고, 나머지는 '줄이거나/안 줄이거나'로 또렷하게
+    chin_, top_ = L[152].astype(np.float32), L[10].astype(np.float32)
+    upv = (top_ - chin_) / (fh + 1e-6)
+    yy0, xx0 = np.mgrid[0:h, 0:w].astype(np.float32)
+    vv = ((xx0 - chin_[0]) * upv[0] + (yy0 - chin_[1]) * upv[1]) / fh
+    hard = _ss((wm - 0.35) / 0.3)
+    wm = np.where(vv < 0.05, wm, hard).astype(np.float32)
+    wm = cv2.GaussianBlur(wm, (0, 0), max(1.5, fh * 0.008))
+    # 머리가 사진 위쪽에 잘려 있으면: 위 가장자리 근처는 덜 움직이게(살짝 늘어남) → 일자로 끊기지 않음
+    top_row = (alpha[:3] > 0.5) & (wm[:3] > 0.5)
+    if top_row.sum() > max(10, 0.05 * fh):
+        band = max(8.0, 0.45 * fh)
+        yy1 = np.arange(h, dtype=np.float32)[:, None]
+        wm = wm * _ss(yy1 / band)
+    # 역매핑: 결과 픽셀 q ← 원본 p,  q = a + (p-a)*(1-amount*w(p))
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    px, py = xx.copy(), yy.copy()
+    for _ in range(4):
+        wp = cv2.remap(wm, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        s = 1 - amount * wp
+        px = a[0] + (xx - a[0]) / s
+        py = a[1] + (yy - a[1]) / s
+    # 배경판 먼저: 머리 전체를 지우고 배경만 새로 그림 (머리카락을 참고하지 못하게 해서 유령 머리카락 방지)
+    old_c = cv2.dilate((alpha > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
+    hole = cv2.dilate((old_c & (wm > 0.02)).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    plate = inpaint(rgb, hole) if hole.any() else rgb
+    # 가는 머리카락에 섞인 원래 배경색을 빼서 순수한 머리카락 색만 옮김 (어두운 배경에서 검은 테두리 방지)
+    a3 = alpha[..., None]
+    fg = np.where(a3 > 0.02, (rgb - plate * (1 - a3)) / np.maximum(a3, 0.05), rgb)
+    fg = np.clip(fg, 0, 1)
+    fg = np.where(a3 > 0.97, rgb, fg)                 # 속은 원본 그대로
+    layer = np.dstack([fg * alpha[..., None], alpha])
+    warped = cv2.remap(layer, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    wa = warped[..., 3]
+    gap = old_c & (wa < 0.5) & (wm > 0.02)
+    out = warped[..., :3] + plate * (1 - wa[..., None])
+    # 영향 없는 곳은 원본 그대로
+    touched = cv2.dilate(((wm > 0.002) | gap).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
+    touched = cv2.GaussianBlur(touched, (0, 0), 1.5)[..., None]
+    out = rgb * (1 - touched) + out * touched
+    return np.clip(out, 0, 1), dict(gap=gap, alpha=alpha)
+
+
+def apply_pil(im, amount, L=None, alpha=None):
+    """PIL 에 적용. 반환 (이미지, 상태 'done'|'noface')"""
+    import face
+    rgb_im = im.convert('RGB')
+    if L is None:
+        L = face.landmarks(rgb_im)
+    if L is None:
+        return im, 'noface'
+    rgb = np.asarray(rgb_im, np.float32) / 255.0
+    out, _ = shrink(rgb, L, amount, alpha=alpha)
+    res = Image.fromarray((out * 255 + 0.5).astype(np.uint8))
+    if im.mode == 'RGBA':
+        res.putalpha(im.getchannel('A'))
+    return res, 'done'
+
+
+# ------------------------------------------------------------------ 어깨 넓히기
+def _composite(rgb, alpha, px, py, wm, fh=100.0):
+    """캐릭터 층을 (px,py) 역매핑으로 옮기고, 비게 된 자리만 LaMa 로 채워 합성 (넓히기용: 빈자리가 작음)"""
+    old_c = cv2.dilate((alpha > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
+    a3 = alpha[..., None]
+    layer_tmp = np.dstack([rgb * a3, alpha])
+    warped = cv2.remap(layer_tmp, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    wa = warped[..., 3]
+    gap = old_c & (wa < 0.5) & (wm > 0.02)
+    gap = cv2.morphologyEx(gap.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0   # 테두리 1px 잡티 무시
+    if gap.sum() > 40:
+        r = max(4, int(fh * 0.04))
+        hole = cv2.dilate(gap.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
+        plate = inpaint(rgb, hole)
+    else:
+        plate = rgb
+    fg = np.where(a3 > 0.02, (rgb - plate * (1 - a3)) / np.maximum(a3, 0.05), rgb)
+    fg = np.where(a3 > 0.97, rgb, np.clip(fg, 0, 1))
+    warped = cv2.remap(np.dstack([fg * a3, alpha]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    wa = warped[..., 3]
+    out = warped[..., :3] + plate * (1 - wa[..., None])
+    touched = cv2.dilate(((wm > 0.002) | gap).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
+    touched = cv2.GaussianBlur(touched, (0, 0), 1.5)[..., None]
+    return np.clip(rgb * (1 - touched) + out * touched, 0, 1)
+
+
+def widen(rgb, L, amount, alpha=None):
+    """어깨(목 아래 몸) 가로로 넓히기. amount 0..0.3. 얼굴·머리는 그대로."""
+    if L is None or amount <= 0.001:
+        return rgb, None
+    h, w = rgb.shape[:2]
+    if alpha is None:
+        alpha = segment((rgb * 255 + 0.5).astype(np.uint8))
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(chin - top))
+    up = (top - chin) / (fh + 1e-6)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    v = ((xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]) / fh
+    # 턱 아래 0.15 부터 0.65 까지 서서히 → 그 아래 몸 전체는 똑같이 넓힘
+    wm = _ss((-v - 0.15) / 0.5)
+    wm = wm * np.clip(cv2.dilate(alpha, np.ones((9, 9), np.uint8)) * 1.5, 0, 1)
+    wm = cv2.GaussianBlur(wm.astype(np.float32), (0, 0), max(2.0, fh * 0.02))
+    # 몸 중심선: 가슴 높이 캐릭터 영역의 가운데
+    band = (v < -0.5) & (v > -1.4) & (alpha > 0.5)
+    cx = float(np.median(xx[band])) if band.sum() > 200 else float(chin[0])
+    px = xx.copy()
+    for _ in range(4):
+        wp = cv2.remap(wm, px, yy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        px = cx + (xx - cx) / (1 + amount * wp)
+    out = _composite(rgb, alpha, px.astype(np.float32), yy, wm, fh)
+    return out, dict(alpha=alpha)
+
+
+def widen_pil(im, amount, L=None, alpha=None):
+    import face
+    from PIL import Image as _I
+    rgb_im = im.convert('RGB')
+    if L is None:
+        L = face.landmarks(rgb_im)
+    if L is None:
+        return im, 'noface'
+    out, _ = widen(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha)
+    res = _I.fromarray((out * 255 + 0.5).astype(np.uint8))
+    if im.mode == 'RGBA':
+        res.putalpha(im.getchannel('A'))
+    return res, 'done'

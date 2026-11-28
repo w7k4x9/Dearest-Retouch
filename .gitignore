@@ -1,0 +1,10 @@
+# 설치할 때 생기는 것
+프로그램/.venv/
+프로그램/설정.json
+프로그램/이름정리_기록/
+__pycache__/
+*.pyc
+# 설치.bat 이 내려받는 큰 AI 모델 (약 380MB)
+프로그램/models/anime_seg.onnx
+프로그램/models/lama.onnx
+*.part
