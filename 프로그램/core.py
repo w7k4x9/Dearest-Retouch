@@ -331,6 +331,8 @@ class Engine:
         h_top = float(opts.get('head_top', 0.15))
         do_widen = bool(opts.get('widen')) and float(opts.get('widen_amt', 0)) > 0 and head_available()
         w_amt = float(opts.get('widen_amt', 0.08))
+        do_bg = bool(opts.get('bg')) and head_available() and (float(opts.get('bg_blur', 0)) > 0 or float(opts.get('bg_desat', 0)) > 0)
+        bg_blur, bg_desat = float(opts.get('bg_blur', 0.5)), float(opts.get('bg_desat', 0.25))
         colors = {k: v for k, v in (opts.get('colors') or {}).items() if v and (v.get('hair', {}).get('on') or v.get('eyes', {}).get('on')
                   or any(cc.get('on', True) for cc in v.get('clothes') or []))}
         do_color = bool(colors) and nose_available()
@@ -444,9 +446,17 @@ class Engine:
                     with lock: stats['widen_done'] += 1
                 if stt.startswith('warn:'):
                     with lock: stats['review'].append(f'{nm} — 어깨: {stt[5:]}')
+            if do_bg:
+                # 배경 흐림(인물 모드): 지금 그림에서 인물을 오려서 배경만 흐리게
+                import head as _hd, depth
+                rgbb = np.asarray(im.convert('RGB'), np.float32) / 255.0
+                alb = _hd.segment((rgbb * 255 + 0.5).astype(np.uint8))
+                res = Image.fromarray((depth.apply(rgbb, alb, bg_blur, bg_desat) * 255 + 0.5).astype(np.uint8))
+                if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
+                im = res
             # 너무 많이 바뀐 장은 확인 목록에 (색감 보정 전 기준)
             try:
-                if im is not im0 and (do_head or do_widen or prof):
+                if im is not im0 and (do_head or do_widen or prof) and not do_bg:
                     a_ = np.asarray(im0.convert('RGB').resize((256, max(1, int(256 * im0.size[1] / im0.size[0])))), np.float32)
                     b_ = np.asarray(im.convert('RGB').resize((256, max(1, int(256 * im0.size[1] / im0.size[0])))), np.float32)
                     frac = float((np.abs(a_ - b_).max(-1) > 40).mean())

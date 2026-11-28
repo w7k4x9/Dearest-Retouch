@@ -52,6 +52,11 @@ svg{display:block}
 .src:hover .rm{display:block}.src:hover .ct{display:none}
 .src .ic{color:var(--accent);flex:none}
 .src.off .nm,.src.off .ic{opacity:.4}
+.src .cfg{flex:none;font-size:10.5px;color:var(--accent);background:var(--accent-soft);border-radius:5px;padding:1px 6px;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src.sel .cfg{background:var(--bg,#fff)}
+.cfgbtn.on{background:var(--accent);color:#fff;border-color:transparent}
+.cfgbar{display:none;margin:0 14px 8px;padding:7px 10px;border-radius:8px;background:var(--accent-soft);font-size:12px;color:var(--text)}
+.cfgbar.on{display:block}
 .chk{appearance:none;width:14px;height:14px;border-radius:4px;background:var(--ctl);box-shadow:var(--shadow);flex:none;display:grid;place-items:center}
 .chk:checked{background:var(--accent)}
 .chk:checked::after{content:"";width:7px;height:4px;border-left:1.8px solid #fff;border-bottom:1.8px solid #fff;transform:translateY(-1px) rotate(-45deg)}
@@ -293,9 +298,11 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
   <aside class="insp">
     <div class="pane" id="paneFix">
     <div class="insp-top pywebview-drag-region"><b>조정</b>
+      <button class="btn cfgbtn" id="cfgBtn" onclick="toggleFolderCfg()" title="선택한 폴더에만 지금과 다른 설정을 쓰기" style="margin-left:auto;margin-right:6px">이 폴더만 따로</button>
       <button class="btn" onclick="resetToPreset()" title="선택한 프리셋 값으로 되돌리기">
         <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.2 4.5A4 4 0 1 1 2 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M1.5 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>되돌리기</button>
     </div>
+    <div class="cfgbar" id="cfgBar"></div>
     <div class="insp-body" id="inspBody">
       <section class="sec" id="secPreset">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>프리셋</div>
@@ -382,6 +389,12 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
             <div class="fx sl" data-f="widen_amt"><div class="lb"><span>넓히는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.25" step="0.005"></div>
             <div class="note" id="widenWarn" style="color:#b25000;display:none"></div>
             <div class="note">자세 인식 AI로 어깨 점을 찾아 어깨선 방향으로 넓혀요. 얼굴·머리는 그대로예요. “바뀐 곳”을 켜면 찾은 어깨 점이 파란 점으로 보여요.</div>
+          </div>
+          <div class="opt" style="margin-top:6px"><span>배경 흐림 (인물 모드)</span><input type="checkbox" class="sw" id="bgOn" onchange="onFx()"></div>
+          <div id="bgOpts">
+            <div class="fx sl" data-f="bg_blur"><div class="lb"><span>흐림 세기</span><span class="v"></span></div><input type="range" min="0" max="1.5" step="0.01"></div>
+            <div class="fx sl" data-f="bg_desat"><div class="lb"><span>배경 채도 빼기</span><span class="v"></span></div><input type="range" min="0" max="0.6" step="0.01"></div>
+            <div class="note">인물(머리카락 끝까지)은 그대로 두고 배경만 흐리게 해서 뎁스를 줘요. 인물에서 멀수록 조금 더 흐려져요.</div>
           </div>
         </div>
       </section>
@@ -488,7 +501,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = (fn, ...a) => window.pywebview.api[fn](...a);
 const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:[], selSrc:null, files:[], cur:null,
-           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08},
+           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08, bg:false, bg_blur:0.5, bg_desat:0.25},
            colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
            tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
 const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','보정 없음'];
@@ -545,11 +558,46 @@ async function onGpu(){
   $('#deviceInfo').textContent = '확대 장치: ' + r.device + (on ? '' : ' (느리지만 안정적)');
 }
 function presetParams(n){ return Object.assign({}, S.presets[n] || S.user[n] || S.presets['블루 뉴트럴']); }
-function saveLast(){ api('save_last', {preset:S.preset, params:S.params, opts:opts(), view:S.view, fx:S.fx, crop:S.crop}); syncMode(); }
-function opts(){ return {upscale:$('#upscale').checked, skip_w:$('#skipBig').checked?2000:0, mode:S.mode,
+// ------------------------------------------------------------ 폴더마다 따로 설정
+const FOLDER_FX = ['nose','nose_amt','nose_sens','head','head_amt','head_top','head_fill','widen','widen_amt','bg','bg_blur','bg_desat'];
+function snapshot(){ const fx = {}; FOLDER_FX.forEach(k => fx[k] = S.fx[k]); return {preset:S.preset, params:Object.assign({}, S.params), fx}; }
+function applySnap(sn){ if (!sn) return; S.preset = sn.preset in S.presets || sn.preset in S.user ? sn.preset : S.preset;
+  S.params = Object.assign({}, sn.params || presetParams(S.preset)); Object.assign(S.fx, sn.fx || {});
+  buildPresets(); syncSliders(); syncFx(); requestPreview(); }
+function selSource(){ return S.sources.find(s => s.id === S.selSrc); }
+function selectCfg(){
+  const src = selSource(), cfg = src && src.cfg;
+  if (cfg && S.editCfg !== src.id){ if (!S.editCfg) S.global = snapshot(); S.editCfg = src.id; applySnap(cfg); }
+  else if (!cfg && S.editCfg){ S.editCfg = null; applySnap(S.global); }
+  syncCfgBtn();
+}
+function syncCfgBtn(){
+  const src = selSource();
+  $('#cfgBtn').style.display = src && S.sources.length > 1 ? '' : 'none';
+  $('#cfgBtn').classList.toggle('on', !!S.editCfg);
+  $('#cfgBtn').textContent = S.editCfg ? '따로 설정 중 ✓' : '이 폴더만 따로';
+  $('#cfgBar').classList.toggle('on', !!S.editCfg);
+  if (S.editCfg && src) $('#cfgBar').innerHTML = `<b>${esc(src.name)}</b> 폴더만 쓰는 설정을 고치고 있어요. 다른 폴더는 공통 설정을 그대로 써요.`;
+}
+async function toggleFolderCfg(){
+  const src = selSource(); if (!src) return;
+  if (S.editCfg){ const g = S.global; S.editCfg = null; setSources(await api('set_folder_cfg', src.id, null), true); applySnap(g); saveLast(); }
+  else { S.global = snapshot(); const list = await api('set_folder_cfg', src.id, snapshot()); S.editCfg = src.id; setSources(list, true); }
+  syncCfgBtn();
+}
+let cfgSaveT = null;
+function saveLast(){
+  if (S.editCfg){
+    const sid = S.editCfg, snap = snapshot(), src = S.sources.find(s => s.id === sid); if (src) src.cfg = snap;
+    clearTimeout(cfgSaveT); cfgSaveT = setTimeout(async () => { S.sources = await api('set_folder_cfg', sid, snap); renderSources(); }, 300);
+    const gfx = Object.assign({}, S.fx, S.global.fx);
+    api('save_last', {preset:S.global.preset, params:S.global.params, opts:opts(gfx), view:S.view, fx:gfx, crop:S.crop}); syncMode(); return;
+  }
+  api('save_last', {preset:S.preset, params:S.params, opts:opts(), view:S.view, fx:S.fx, crop:S.crop}); syncMode(); }
+function opts(fx){ fx = fx || S.fx; return {upscale:$('#upscale').checked, skip_w:$('#skipBig').checked?2000:0, mode:S.mode,
                  out_dir:S.outDir, version:$('#version').value.trim()||'1.0.0', recursive:$('#recursive').checked, fast:true,
-                 nose:S.fx.nose, nose_amt:S.fx.nose_amt, nose_sens:S.fx.nose_sens, head:S.fx.head, head_amt:S.fx.head_amt, head_fill:S.fx.head_fill !== false, head_top:S.fx.head_top ?? 0.15,
-                 widen:S.fx.widen, widen_amt:S.fx.widen_amt, colors:S.colors}; }
+                 nose:fx.nose, nose_amt:fx.nose_amt, nose_sens:fx.nose_sens, head:fx.head, head_amt:fx.head_amt, head_fill:fx.head_fill !== false, head_top:fx.head_top ?? 0.15,
+                 widen:fx.widen, widen_amt:fx.widen_amt, bg:!!fx.bg, bg_blur:fx.bg_blur ?? 0.5, bg_desat:fx.bg_desat ?? 0.25, colors:S.colors}; }
 
 // ------------------------------------------------------------ 슬라이더
 function buildSliders(){
@@ -583,8 +631,8 @@ function syncSliders(skip){
   const mod = Object.keys(base).some(k => Math.abs(S.params[k] - base[k]) > 1e-6);
   $('#modRow').style.display = mod ? 'flex' : 'none'; $('#modName').textContent = S.preset;
 }
-const FXFMT = {nose_amt:v=>Math.round(v*100)+'%', nose_sens:v=>Math.round(v*100)+'%', head_amt:v=>Math.round(v*100)+'%', head_top:v=>Math.round(v*100)+'%', widen_amt:v=>Math.round(v*100)+'%'};
-const FXDEF = {nose_amt:1, nose_sens:1, head_amt:0.08, head_top:0.15, widen_amt:0.08};
+const FXFMT = {nose_amt:v=>Math.round(v*100)+'%', nose_sens:v=>Math.round(v*100)+'%', head_amt:v=>Math.round(v*100)+'%', head_top:v=>Math.round(v*100)+'%', bg_blur:v=>Math.round(v*100)+'%', bg_desat:v=>Math.round(v*100)+'%', widen_amt:v=>Math.round(v*100)+'%'};
+const FXDEF = {nose_amt:1, nose_sens:1, head_amt:0.08, head_top:0.15, bg_blur:0.5, bg_desat:0.25, widen_amt:0.08};
 function buildFx(){
   $$('.sl.fx').forEach(row => { const k = row.dataset.f, inp = row.querySelector('input');
     inp.addEventListener('input', () => { S.fx[k] = +inp.value; syncFx(); requestPreview(); });
@@ -597,12 +645,13 @@ function syncFx(){
   $('#diffBtn').classList.toggle('toggled', !!S.fx.show_mask); $('#head').checked = S.fx.head; $('#headFill').checked = S.fx.head_fill !== false;
   $('#headOpts').style.display = S.fx.head || !S.headOk ? '' : 'none';
   $('#widen').checked = S.fx.widen; $('#widenOpts').style.display = S.fx.widen ? '' : 'none';
+  $('#bgOn').checked = !!S.fx.bg; $('#bgOpts').style.display = S.fx.bg ? '' : 'none';
   $('#noseOpts').style.display = S.fx.nose || !S.noseOk ? '' : 'none';
   $$('.sl.fx').forEach(row => { const k = row.dataset.f, inp = row.querySelector('input'); inp.value = S.fx[k];
     inp.style.setProperty('--p', ((S.fx[k] - inp.min) / (inp.max - inp.min) * 100) + '%'); row.querySelector('.v').textContent = FXFMT[k](S.fx[k]); });
 }
 function toggleDiff(){ S.fx.show_mask = !S.fx.show_mask; syncFx(); requestPreview(); saveLast(); }
-function onFx(){ S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
+function onFx(){ S.fx.bg = $('#bgOn').checked; S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
 function showNose(info){
   const el = $('#noseStatus'); if (!S.fx.nose || !S.noseOk) return;
   if (!info) { el.textContent = ''; return; }
@@ -671,7 +720,7 @@ function setSources(list, keepSel){
   const added = S.sources.find(s => !before.has(s.id));
   if (added && !keepSel) S.selSrc = added.id;
   if (!S.sources.find(s => s.id === S.selSrc)) S.selSrc = S.sources[0] ? S.sources[0].id : null;
-  renderSources(); loadStrip(); refreshVersion();
+  selectCfg(); renderSources(); loadStrip(); refreshVersion();
 }
 function renderSources(){
   $('#srcList').innerHTML = S.sources.map(s => `<div class="src ${s.id===S.selSrc?'sel':''} ${s.on?'':'off'}" data-id="${s.id}" title="${esc(s.path)}">
@@ -679,12 +728,12 @@ function renderSources(){
     <svg class="ic" width="16" height="13" viewBox="0 0 16 13">${s.is_file
       ? '<rect x="3" y=".75" width="10" height="11.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>'
       : '<path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.3l1.4 1.6h6.3A1.5 1.5 0 0 1 15 4.1v6.4A1.5 1.5 0 0 1 13.5 12h-11A1.5 1.5 0 0 1 1 10.5z" fill="currentColor" opacity=".9"/>'}</svg>
-    <span class="nm">${esc(s.name)}</span><span class="ct">${s.count}</span><button class="rm" title="목록에서 빼기">×</button></div>`).join('');
+    <span class="nm">${esc(s.name)}</span>${s.cfg ? `<span class="cfg" title="이 폴더만 따로 설정: ${esc(s.cfg.preset || '')}">${esc(s.cfg.preset || '따로')}</span>` : ''}<span class="ct">${s.count}</span><button class="rm" title="목록에서 빼기">×</button></div>`).join('');
   $$('#srcList .src').forEach(el => {
     const id = +el.dataset.id;
     el.querySelector('.chk').onclick = async e => { e.stopPropagation(); setSources(await api('toggle_source', id, e.target.checked), true); };
     el.querySelector('.rm').onclick = async e => { e.stopPropagation(); setSources(await api('remove_source', id), true); };
-    el.onclick = () => { S.selSrc = id; renderSources(); loadStrip(); };
+    el.onclick = () => { S.selSrc = id; selectCfg(); renderSources(); loadStrip(); };
   });
   const total = S.sources.filter(s => s.on).reduce((a, s) => a + s.count, 0);
   const first = S.sources.find(s => s.on && !s.is_file);
@@ -791,13 +840,16 @@ async function pickOut(){
 
 // ------------------------------------------------------------ 실행
 function startRun(){
-  const o = opts(), total = $('#totalCount').textContent;
+  const G = S.editCfg ? S.global : snapshot(), gfx = Object.assign({}, S.fx, G.fx);
+  const o = opts(gfx), total = $('#totalCount').textContent;
+  const pinned = S.sources.filter(x => x.on && x.cfg);
   const anyColor = Object.values(S.colors).some(p => (p.hair && p.hair.on) || (p.eyes && p.eyes.on));
-  const what = [anyColor ? '캐릭터 색' : null, S.fx.widen ? `어깨 ${Math.round(S.fx.widen_amt*100)}% 넓히기` : null, S.fx.nose ? '코 광택 지우기' : null, S.fx.head ? `머리 ${Math.round(S.fx.head_amt*100)}% 줄이기` : null, o.upscale ? '2배 확대' : null, S.preset + (($('#modRow').style.display !== 'none') ? '(수정)' : '')].filter(Boolean).join(' + ');
+  const what = [anyColor ? '캐릭터 색' : null, gfx.widen ? `어깨 ${Math.round(gfx.widen_amt*100)}% 넓히기` : null, gfx.nose ? '코 광택 지우기' : null, gfx.head ? `머리 ${Math.round(gfx.head_amt*100)}% 줄이기` : null, gfx.bg ? '배경 흐림' : null, o.upscale ? '2배 확대' : null, G.preset].filter(Boolean).join(' + ')
+    + (pinned.length ? `<br><span style="color:var(--accent)">따로 설정한 폴더 ${pinned.length}개: ${pinned.map(x => esc(x.name) + '(' + esc(x.cfg.preset || '따로') + ')').join(', ')}</span> — 나머지는 위 설정` : '');
   const where = o.mode === 'inplace' ? `원본에 덮어쓰고, 원본은 각 폴더의 이전\\${o.version}에 보관해요.` :
     (o.out_dir ? `${o.out_dir} 안에 새로 저장해요.` : '각 폴더 옆 “_보정” 폴더에 새로 저장해요.');
   ask(`${total}을 처리할까요?`, `${what}<br>${where}`, false, '', async () => {
-    const ok = await api('start', S.params, o); if (!ok) return;
+    const ok = await api('start', G.params, o); if (!ok) return;
     S.running = true; openRunSheet();
   }, '시작');
 }
@@ -829,6 +881,7 @@ window.onFinished = st => {
       $('#noface').textContent = `${why} ${st.noface_files.length}장 (직접 확인해 주세요):\n` + st.noface_files.join('\n'); }
     if (st.review && st.review.length){ $('#review').style.display = 'block';
       $('#review').textContent = `⚠︎ 확인해 보면 좋은 장 ${st.review.length}개` + (st.review_file ? ' (목록을 “확인할 이미지.txt”로도 저장했어요)' : '') + ':\n' + st.review.join('\n'); }
+    if (st.groups && st.groups.length > 1) $('#runSub').textContent += ` · ${st.groups.join(' / ')}`;
     if (st.head_done) $('#runSub').textContent += ` · 머리 줄임 ${st.head_done}장`;
     if (st.widen_done) $('#runSub').textContent += ` · 어깨 넓힘 ${st.widen_done}장`;
     if (st.recolored) $('#runSub').textContent += ` · 색 바꿈 ${st.recolored}장`;

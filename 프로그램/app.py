@@ -15,6 +15,7 @@ _NOA = dict(hair=dict(on=True, color='#673b30', strength=1.0, mode='pick', src_h
             eyes=dict(on=True, color='#8fc4ca', strength=1.0))
 _SHEP = dict(hair=dict(on=False, color='#2b2b33', strength=1.0, mode='all', src_hue=None, src_tol=30.0),
              eyes=dict(on=True, color='#4884cf', strength=1.0))
+FOLDER_FX_KEYS = ('nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt', 'bg', 'bg_blur', 'bg_desat')
 DEFAULT_COLORS = {'노아': _NOA, '노이': _NOA, '셰퍼드': _SHEP, '하운드': _SHEP}
 
 
@@ -124,8 +125,21 @@ class Api:
 
     # ---------------------------------------------------------- 소스
     def _sources_view(self):
+        fc = self._settings.get('folder_cfg', {})
         return [dict(id=s['id'], path=s['path'], name=s['name'], count=len(s['files']), on=s['on'],
-                     is_file=os.path.isfile(s['path'])) for s in self._sources]
+                     is_file=os.path.isfile(s['path']), cfg=fc.get(s['path'])) for s in self._sources]
+
+    def set_folder_cfg(self, sid, cfg):
+        """폴더마다 따로 쓸 설정 (프리셋·조정값·얼굴/몸). cfg=None 이면 '공통 설정'으로 되돌림. 폴더 경로로 기억해둬요."""
+        fc = self._settings.setdefault('folder_cfg', {})
+        for src in self._sources:
+            if src['id'] == sid:
+                if cfg:
+                    fc[src['path']] = cfg
+                else:
+                    fc.pop(src['path'], None)
+        self._write()
+        return self._sources_view()
 
     def add_paths(self, paths, recursive=True):
         for p in paths or []:
@@ -450,6 +464,13 @@ class Api:
                     rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
                     shoulders = (winfo or {}).get('shoulders')
                     widen_warn = (winfo or {}).get('warn')
+            if fx.get('bg') and core.head_available() and (float(fx.get('bg_blur', 0)) > 0 or float(fx.get('bg_desat', 0)) > 0):
+                # 배경 흐림(인물 모드): 머리·어깨를 바꿨으면 바뀐 그림에서 다시 오려냄
+                import head, depth
+                al_bg = c.get('alpha') if (head_info != 'done' and not fx.get('widen')) else None
+                if al_bg is None:
+                    al_bg = head.segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+                rgb = depth.apply(rgb, al_bg, float(fx.get('bg_blur', 0.5)), float(fx.get('bg_desat', 0.25)))
             p = core.clean_params(params)
             out = rgb if core.is_identity(p) else core.grade(rgb, p)
             nose_only = mask
@@ -514,16 +535,83 @@ class Api:
     def start(self, params, opts):
         if self._running:
             return False
-        jobs = []
-        for s in self._sources:
-            if s['on']:
-                jobs += [(f, s['path']) for f in s['files']]
-        if not jobs:
+        # 폴더마다 따로 정한 설정이 있으면 그 폴더는 그 설정으로 (같은 설정끼리 묶어서 차례로 처리)
+        fc = self._settings.get('folder_cfg', {})
+        groups = {}
+        for src in self._sources:
+            if not src['on']:
+                continue
+            cfg = fc.get(src['path'])
+            key = src['path'] if cfg else None
+            if key not in groups:
+                if cfg:
+                    o = dict(opts)
+                    o.update({k: v for k, v in (cfg.get('fx') or {}).items() if k in FOLDER_FX_KEYS})
+                    groups[key] = dict(params=cfg.get('params') or params, opts=o, jobs=[], name=src['name'], preset=cfg.get('preset'))
+                else:
+                    groups[key] = dict(params=params, opts=opts, jobs=[], name=None, preset=None)
+            groups[key]['jobs'] += [(f, src['path']) for f in src['files']]
+        groups = [g for g in groups.values() if g['jobs']]
+        if not groups:
             return False
         self._cancel.clear()
         self._running = True
-        threading.Thread(target=self._run, args=(jobs, params, opts), daemon=True).start()
+        threading.Thread(target=self._run_groups, args=(groups,), daemon=True).start()
         return True
+
+    def _run_groups(self, groups):
+        """설정 묶음별로 차례로 처리하고, 진행률·결과는 하나로 합쳐서 보여줌"""
+        total = sum(len(g['jobs']) for g in groups)
+        if len(groups) == 1:
+            g = groups[0]
+            return self._run(g['jobs'], g['params'], g['opts'])
+        done_before = [0]
+        agg = None
+        keys = ('done', 'skipped', 'failed', 'nose_fixed', 'nose_noface', 'head_done', 'widen_done', 'recolored')
+        base = {k: 0 for k in keys}
+        last = [0.0]
+
+        def prog(st):
+            now = time.time()
+            if now - last[0] > 0.25:
+                last[0] = now
+                d = {k: base[k] + st.get(k, 0) for k in keys}
+                d.update(n=done_before[0] + st['n'], total=total, current=st.get('current', ''), eta=None,
+                         elapsed=time.time() - t0)
+                self._push('onProgress', d)
+        t0 = time.time()
+        try:
+            self._push('onProgress', dict(n=0, total=total, done=0, skipped=0, failed=0, current='준비 중…', eta=None, elapsed=0))
+            for g in groups:
+                if self._cancel.is_set():
+                    break
+                st = self._engine.run_batch(g['jobs'], g['params'], g['opts'], prog, self._cancel)
+                done_before[0] += len(g['jobs'])
+                for k in keys:
+                    base[k] += st.get(k, 0)
+                if agg is None:
+                    agg = st
+                    agg['groups'] = []
+                else:
+                    for k in ('errors', 'noface_files', 'review'):
+                        agg[k] = (agg.get(k) or []) + (st.get(k) or [])
+                agg['groups'].append(f"{g['name'] or '공통 설정'}: {g['preset'] or ''} {len(g['jobs'])}장".replace('  ', ' '))
+            agg.update({k: base[k] for k in keys})
+            agg['total'] = total
+            agg['elapsed'] = time.time() - t0
+            agg['cancelled'] = self._cancel.is_set()
+            root = groups[0]['jobs'][0][1]
+            o = groups[0]['opts']
+            if o.get('mode') == 'inplace':
+                agg['open'] = root if os.path.isdir(root) else os.path.dirname(root)
+            else:
+                agg['open'] = os.path.dirname(core.out_path_for(groups[0]['jobs'][0][0], root, 'new', o.get('out_dir')))
+            agg.pop('t0', None)
+            self._push('onFinished', agg)
+        except Exception as e:
+            self._push('onFinished', dict(error=str(e), trace=traceback.format_exc()))
+        finally:
+            self._running = False
 
     def cancel(self):
         self._cancel.set()
