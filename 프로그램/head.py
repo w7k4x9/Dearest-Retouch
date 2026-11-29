@@ -391,7 +391,35 @@ def widen(rgb, L, amount, alpha=None):
         mine = alpha
     wm = wm * np.clip(cv2.dilate(mine, np.ones((9, 9), np.uint8)) * 1.5, 0, 1)
     wm = cv2.GaussianBlur(wm.astype(np.float32), (0, 0), max(2.0, fh * 0.02))
-    # 어깨선 방향 좌표만 늘림 (몸 가운데 기준)
+    if sh is not None:
+        # 픽셀 유동화(앞으로 밀기) 방식: 양쪽 어깨 점에 둥근 붓을 대고 바깥으로 부드럽게 밀어요.
+        # 어깨 윗선은 짧게, 팔 쪽(아래)은 길게 따라 밀려서 어깨 경사가 그대로 살고 목은 안 굵어져요.
+        half = float(np.linalg.norm(pr - pl)) / 2
+        A = amount * half                                  # 어깨 점이 바깥으로 움직이는 거리
+        Ra, Ru, Rd = 0.7 * half, 0.5 * half, 1.7 * half    # 붓 크기: 옆, 위(어깨 윗선), 아래(팔·옆구리)
+        body_w = cv2.GaussianBlur(np.clip(cv2.dilate(mine, np.ones((15, 15), np.uint8)), 0, 1).astype(np.float32), (0, 0), max(3.0, half * 0.08))
+
+        def disp(X, Y):
+            Dx = np.zeros_like(X); Dy = np.zeros_like(Y)
+            for q, sgn in ((pl, -1.0), (pr, 1.0)):
+                du = (X - q[0]) * d[0] + (Y - q[1]) * d[1]
+                dv = (X - q[0]) * n[0] + (Y - q[1]) * n[1]
+                rv = np.where(dv > 0, dv / Ru, dv / Rd)
+                r2 = (du / Ra) ** 2 + rv ** 2
+                k_ = np.clip(1 - r2, 0, 1) ** 2
+                Dx += sgn * A * k_ * d[0]; Dy += sgn * A * k_ * d[1]
+            bw = cv2.remap(body_w, X.astype(np.float32), Y.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            return Dx * bw, Dy * bw
+        # 결과 위치 x 에 올 원래 위치 s 찾기: s + D(s) = x  (몇 번 되풀이하면 맞춰짐)
+        sx_, sy_ = xx.copy(), yy.copy()
+        for _ in range(6):
+            Dx, Dy = disp(sx_, sy_)
+            sx_, sy_ = xx - Dx, yy - Dy
+        px, py = sx_.astype(np.float32), sy_.astype(np.float32)
+        wmv = np.clip(np.hypot(xx - px, yy - py) / max(1.0, A * 0.05), 0, 1).astype(np.float32)
+        out = _composite(rgb, alpha, px, py, wmv, fh)
+        return out, dict(alpha=alpha, shoulders=sh, warn=warn)
+    # (어깨 점을 못 믿을 때) 어깨선 방향 좌표만 늘림 (몸 가운데 기준)
     p = (xx - c[0]) * d[0] + (yy - c[1]) * d[1]
     q_x, q_y = xx - p * d[0], yy - p * d[1]
     ps = p.copy()
