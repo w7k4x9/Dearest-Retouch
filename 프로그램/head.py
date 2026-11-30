@@ -315,6 +315,25 @@ _CLEAN_PLATE = True   # 머리 줄이기: 캐릭터 전체를 지운 배경 위�
 _FILL_WIN = 0     # 0 이면 한 번에(빠름), 숫자면 그 크기 조각으로 나눠(선명하지만 느림)
 
 
+def _solid_inside(alpha, fh):
+    """인물 덩어리 안쪽(테두리에서 조금 들어온 곳)을 1 로 꽉 채운 마스크. 머리카락 잔털 같은 바깥 테두리는 건드리지 않음."""
+    b = (alpha > 0.5).astype(np.uint8)
+    k = max(3, int(fh * 0.03)) | 1
+    b = cv2.morphologyEx(b, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    # 구멍 메우기 (바깥에서 flood fill 해서 안 닿는 곳 = 안쪽 구멍)
+    h, w = b.shape
+    ff = np.pad(b, 1, constant_values=0).copy()
+    mask = np.zeros((h + 4, w + 4), np.uint8)
+    cv2.floodFill(ff, mask, (0, 0), 1)
+    holes = (ff[1:-1, 1:-1] == 0).astype(np.uint8)
+    n, lbl, stt, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
+    small = np.zeros(n, bool); small[1:] = stt[1:, cv2.CC_STAT_AREA] < (0.25 * fh) ** 2   # 작은 구멍만 (팔 사이로 보이는 배경은 그대로)
+    b = b | small[lbl].astype(np.uint8)
+    e = max(2, int(fh * 0.012))
+    b = cv2.erode(b, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * e + 1, 2 * e + 1)))
+    return cv2.GaussianBlur(b.astype(np.float32), (0, 0), max(1.0, e * 0.5))
+
+
 def _composite(rgb, alpha, px, py, wm, fh=100.0, tiled=False, layer_alpha=None):
     """캐릭터 층을 (px,py) 역매핑으로 옮기고, 비게 된 자리만 LaMa 로 채워 합성 (넓히기용: 빈자리가 작음)"""
     old_c = cv2.dilate((alpha > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
@@ -333,11 +352,17 @@ def _composite(rgb, alpha, px, py, wm, fh=100.0, tiled=False, layer_alpha=None):
         plate = (inpaint_tiled(rgb, hole, win=_FILL_WIN) if _FILL_WIN else inpaint(rgb, hole)) if tiled else inpaint(rgb, hole)
     else:
         plate = rgb
-    fg = np.where(a3 > 0.02, (rgb - plate * (1 - a3)) / np.maximum(a3, 0.05), rgb)
-    fg = np.where(a3 > 0.97, rgb, np.clip(fg, 0, 1))
+    # 인물 안쪽은 꽉 찬 불투명으로: 분할 AI 가 피부·옷 안쪽을 반투명하게 잡으면 옮길 때 배경이 비쳐 보였음
     la = alpha if layer_alpha is None else layer_alpha
-    warped = cv2.remap(np.dstack([fg * la[..., None], la]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    la = np.maximum(la, _solid_inside(alpha, fh) * (la > 0.02 if layer_alpha is not None else 1))
+    l3 = la[..., None]
+    fg = np.where(l3 > 0.02, (rgb - plate * (1 - l3)) / np.maximum(l3, 0.05), rgb)
+    fg = np.where(l3 > 0.97, rgb, np.clip(fg, 0, 1))
+    warped = cv2.remap(np.dstack([fg * l3, la]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     wa = warped[..., 3]
+    # 원래 순수 배경이던 곳은 원본 그대로 (AI 가 메운 배경은 인물이 있던 자리에만) → 경계에 잘린 자국 없음
+    m = cv2.GaussianBlur(cv2.dilate((alpha > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 1.5)[..., None]
+    plate = rgb * (1 - m) + plate * m
     out = warped[..., :3] + plate * (1 - wa[..., None])
     touched = cv2.dilate(((wm > 0.002) | gap).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
     touched = cv2.GaussianBlur(touched, (0, 0), 1.5)[..., None]
@@ -527,8 +552,11 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     rho = np.sqrt((du / a) ** 2 + (dv / bv) ** 2)
     r1 = k * 1.02
     # 머리 바깥으로 얼굴 높이의 0.55배 거리 안에서 서서히 원래대로 (배경·어깨는 거의 그대로)
-    along_v = np.abs(dv) * a > np.abs(du) * bv
-    width = np.where(along_v, np.where(dv >= 0, 0.55 * fh, w_down) / bv, 0.55 * fh / a)
+    # 머리 바깥 '서서히 원래대로' 구간 폭: 방향에 따라 끊김 없이 이어지게 (예전엔 대각선에서 폭이 갑자기 바뀌어 잘린 자국이 생겼음)
+    ang_len = np.sqrt((du / a) ** 2 + (dv / bv) ** 2) + 1e-6
+    r_eff = np.hypot(du, dv) / ang_len                      # 이 방향으로 타원 반지름(픽셀)
+    w_px = 0.55 * fh + (w_down - 0.55 * fh) * _ss(-dv / (0.4 * fh))   # 위·옆은 0.55fh, 턱 아래로 갈수록 w_down 으로 부드럽게
+    width = w_px / np.maximum(r_eff, 1.0)
     t = np.clip((rho - r1) / width, 0, 1)
     t = t * t * (3 - 2 * t)
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
