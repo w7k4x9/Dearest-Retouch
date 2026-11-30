@@ -429,7 +429,7 @@ def widen(rgb, L, amount, alpha=None):
         band = np.zeros((h, w), np.uint8)
         cv2.fillConvexPoly(band, np.round(quad).astype(np.int32), 1)
         band = cv2.GaussianBlur(band.astype(np.float32), (0, 0), max(3.0, half * 0.06))
-        alpha = person_only(alpha, L, fh) * np.clip(band * 1.3, 0, 1)
+        alpha = person_only(alpha, L, fh, thin=True, hands=sh.get('hands') or []) * np.clip(band * 1.3, 0, 1)
         mine = mine * np.clip(band * 1.3, 0, 1)
         body_w = cv2.GaussianBlur(np.clip(cv2.dilate(mine, np.ones((15, 15), np.uint8)), 0, 1).astype(np.float32), (0, 0), max(3.0, half * 0.08))
         hands = [np.array(q, np.float32) for q in (sh.get('hands') or [])]
@@ -445,11 +445,26 @@ def widen(rgb, L, amount, alpha=None):
                     break
                 t_ += step
             return q + n * (t_ * 0.45), t_
+        R = 0.6 * half
         caps = []
+        skipped = []
+        arms = [(np.array(e_, np.float32), np.array(w_, np.float32)) for e_, w_ in (sh.get('arms') or [])]
+
+        def seg_dist(pnt, a_, b_):
+            ab = b_ - a_
+            t_ = float(np.clip((pnt - a_) @ ab / (ab @ ab + 1e-6), 0, 1))
+            return float(np.linalg.norm(pnt - (a_ + t_ * ab)))
         for q, sgn in ((pl, -1.0), (pr, 1.0)):
             cq, top_d = cap_of(q)
+            # 아래팔이 어깨 앞을 지나가면(팔을 들어 안경을 만지거나 문을 잡는 등) 그쪽은 부풀리지 않음 — 팔이 붓기만 함
+            if any(seg_dist(cq, e_, w_) < 0.8 * R for e_, w_ in arms):
+                skipped.append('왼쪽' if sgn < 0 else '오른쪽')
+                continue
             caps.append((cq, sgn))
-        R = 0.6 * half
+        if skipped:
+            warn = (warn + ' · ' if warn else '') + f"그림 {'·'.join(skipped)} 어깨는 팔이 가리고 있어서 안 넓힘"
+        if not caps:
+            return rgb, dict(alpha=alpha, shoulders=sh, warn=warn)
         s_b = float(min(1.1, amount * half / (0.286 * R) * 0.6))     # 부풀리는 세기 (접힘 없게 상한)
         A_out = amount * half * 0.45                                    # 살짝 바깥으로도
 
@@ -665,7 +680,7 @@ def _straight_edges(a_top, i, j, w):
     return ok and both_in > 0.3
 
 
-def person_only(alpha, L, fh=None):
+def person_only(alpha, L, fh=None, thin=False, hands=()):
     """분할 AI 가 인물 옆의 문틀·기둥·벽 모서리까지 인물로 잡을 때가 있어요.
     '얼굴 옆쪽에서 화면 위부터 턱 높이까지 세로로 꽉 차 있는 좁은 띠'는 사람일 수 없으니 위아래 통째로 배경으로 돌려요.
     (그래야 머리를 줄이거나 어깨를 밀 때 문틀이 같이 휘지 않음)"""
@@ -695,9 +710,33 @@ def person_only(alpha, L, fh=None):
             i = j + 1
         else:
             i += 1
-    if not strip.any():
-        return alpha
     keep = np.ones((h, w), np.float32)
-    keep[:, strip] = 0
-    keep = cv2.GaussianBlur(keep, (0, 0), 2.0)
-    return (alpha * keep).astype(np.float32)
+    if strip.any():
+        keep[:, strip] = 0
+    if not thin:
+        return (alpha * keep).astype(np.float32) if strip.any() else alpha
+    # 몸에 '가늘게' 붙어 나온 것(창틀·선반·문고리 같은 배경 막대)은 사람이 아님:
+    # 굵은 덩어리(얼굴·머리·몸통·팔)만 남기고, 머리 둘레는 머리카락 잔털까지, 나머지는 테두리만 되살려요.
+    b8 = (alpha > 0.5).astype(np.uint8)
+    k = max(5, int(fh * 0.22)) | 1
+    core = cv2.morphologyEx(b8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    n, lbl = cv2.connectedComponents(core, connectivity=8)
+    labs = set()
+    for q in (L[1], L[152], L[10]):
+        x, y = int(np.clip(q[0], 0, w - 1)), int(np.clip(q[1], 0, h - 1))
+        if lbl[y, x] > 0: labs.add(lbl[y, x])
+    if labs:
+        corem = np.isin(lbl, list(labs)).astype(np.uint8)
+        g_big = int(k * 1.4) | 1
+        g_small = max(3, int(k * 0.3)) | 1
+        near_big = cv2.dilate(corem, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (g_big, g_big)))
+        near_small = cv2.dilate(corem, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (g_small, g_small)))
+        fc = L[FACE_OVAL_IDX].astype(np.float32).mean(0)
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        head_zone = (np.hypot(xx - fc[0], yy - fc[1]) < 1.1 * fh).astype(np.uint8)   # 머리카락이 있을 만한 곳
+        person = np.where(head_zone > 0, 1, near_small).astype(np.float32)    # 머리 둘레는 건드리지 않음(머리카락 끝 보존)
+        for hq in hands:                                                      # 손·손가락도 건드리지 않음
+            r_ = max(0.35 * fh, (hq[2] if len(hq) > 2 else 0) * 1.3)
+            person = np.maximum(person, (np.hypot(xx - hq[0], yy - hq[1]) < r_).astype(np.float32))
+        keep = keep * cv2.GaussianBlur(person, (0, 0), max(1.5, k * 0.08))
+    return (alpha * np.clip(keep * 1.1, 0, 1)).astype(np.float32)

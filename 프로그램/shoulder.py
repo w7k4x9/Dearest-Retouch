@@ -178,22 +178,23 @@ def find(rgb, L, alpha):
     fh = float(np.linalg.norm(top - chin))
     up = (top - chin) / (fh + 1e-6)
     hands = []
+    arms = []
     if pose_available():
         try:
             ys, xs = np.nonzero(alpha > 0.5)
             bb = (xs.min(), ys.min(), xs.max(), ys.max()) if len(xs) > 500 else (0, 0, w - 1, h - 1)
             kp, cf = _pose((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8), bb)
+            hands = _hands(kp, cf)
+            arms = [(tuple(map(float, kp[e])), tuple(map(float, kp[wr]))) for e, wr in ((7, 9), (8, 10))
+                    if cf[e] > 0.3 and cf[wr] > 0.3]   # 아래팔(팔꿈치→손목) 선분
             ls, rs = kp[5], kp[6]                         # 왼쪽·오른쪽 어깨 (그림 속 인물 기준)
             below = ((ls - chin) @ up) < -0.1 * fh and ((rs - chin) @ up) < -0.1 * fh
             wide = np.linalg.norm(ls - rs) > 0.9 * fh
             if cf[5] > 0.3 and cf[6] > 0.3 and below and wide:
                 a, b = (rs, ls) if rs[0] < ls[0] else (ls, rs)
-                hands = _hands(kp, cf)
-                sh = dict(l=tuple(map(float, a)), r=tuple(map(float, b)), src='자세 인식', hands=hands)
+                sh = dict(l=tuple(map(float, a)), r=tuple(map(float, b)), src='자세 인식', hands=hands, arms=arms)
                 if check(sh, L, alpha.shape) is None:
                     return sh
-            else:
-                hands = _hands(kp, cf)
         except Exception:
             pass
     sh = _silhouette(alpha, L)
@@ -201,4 +202,5 @@ def find(rgb, L, alpha):
     if why is not None:
         return dict(bad=why)          # 믿을 만한 어깨 점이 없음 → 안전한 방식으로
     sh['hands'] = hands
+    sh['arms'] = arms
     return sh
