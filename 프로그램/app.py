@@ -15,7 +15,7 @@ _NOA = dict(hair=dict(on=True, color='#673b30', strength=1.0, mode='pick', src_h
             eyes=dict(on=True, color='#8fc4ca', strength=1.0))
 _SHEP = dict(hair=dict(on=False, color='#2b2b33', strength=1.0, mode='all', src_hue=None, src_tol=30.0),
              eyes=dict(on=True, color='#4884cf', strength=1.0))
-FOLDER_FX_KEYS = ('nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt', 'bg', 'bg_blur', 'bg_desat')
+FOLDER_FX_KEYS = ('nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt', 'bg', 'bg_blur', 'bg_desat', 'faceshape', 'face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')
 DEFAULT_COLORS = {'노아': _NOA, '노이': _NOA, '셰퍼드': _SHEP, '하운드': _SHEP}
 
 
@@ -444,6 +444,13 @@ class Api:
             head_info = None
             shoulders = None
             widen_warn = None
+            fsv = [float(fx.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
+            if fx.get('faceshape') and any(abs(x_) > 0.001 for x_ in fsv):
+                import face, faceshape
+                if 'L' not in c:
+                    c['L'] = face.landmarks(c['im'])
+                if c['L'] is not None:
+                    rgb = faceshape.apply(rgb, c['L'], *fsv)
             if fx.get('head') and float(fx.get('head_amt', 0)) > 0 and core.head_available():
                 import head, face
                 if 'L' not in c:
