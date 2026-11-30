@@ -422,7 +422,19 @@ def widen(rgb, L, amount, alpha=None):
         half = float(np.linalg.norm(pr - pl)) / 2
         A = amount * half                                  # 어깨 점이 바깥으로 움직이는 거리
         Ra, Ru, Rd = 0.7 * half, 0.5 * half, 1.7 * half    # 붓 크기: 옆, 위(어깨 윗선), 아래(팔·옆구리)
+        # 몸 띠: 두 어깨 점보다 조금 바깥까지(어깨선과 수직인 방향으로 위아래 끝까지). 이 밖의 문틀·벽·소품은 안 밀어요
+        outv = 0.38 * half
+        pl_o, pr_o = pl - d * outv, pr + d * outv
+        big = 4.0 * max(h, w)
+        quad = np.array([pl_o + n * big, pr_o + n * big, pr_o - n * big, pl_o - n * big], np.float32)
+        band = np.zeros((h, w), np.uint8)
+        cv2.fillConvexPoly(band, np.round(quad).astype(np.int32), 1)
+        band = cv2.GaussianBlur(band.astype(np.float32), (0, 0), max(3.0, half * 0.06))
+        alpha = person_only(alpha, L, fh) * np.clip(band * 1.3, 0, 1)
+        mine = mine * np.clip(band * 1.3, 0, 1)
         body_w = cv2.GaussianBlur(np.clip(cv2.dilate(mine, np.ones((15, 15), np.uint8)), 0, 1).astype(np.float32), (0, 0), max(3.0, half * 0.08))
+
+        hands = [np.array(q, np.float32) for q in (sh.get('hands') or [])]
 
         def disp(X, Y):
             Dx = np.zeros_like(X); Dy = np.zeros_like(Y)
@@ -434,6 +446,11 @@ def widen(rgb, L, amount, alpha=None):
                 k_ = np.clip(1 - r2, 0, 1) ** 2
                 Dx += sgn * A * k_ * d[0]; Dy += sgn * A * k_ * d[1]
             bw = cv2.remap(body_w, X.astype(np.float32), Y.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            for hq in hands:      # 어깨 근처에 손이 있으면(문틀을 잡은 손 등) 손은 그대로
+                rr_ = max(0.28 * half, hq[2] if len(hq) > 2 else 0)
+                d2 = (X - hq[0]) ** 2 + (Y - hq[1]) ** 2
+                g_ = np.clip(1 - _ss((np.sqrt(d2) - rr_) / (0.25 * half)), 0, 1)
+                bw = bw * (1 - g_)
             return Dx * bw, Dy * bw
         # 결과 위치 x 에 올 원래 위치 s 찾기: s + D(s) = x  (몇 번 되풀이하면 맞춰짐)
         sx_, sy_ = xx.copy(), yy.copy()
@@ -561,6 +578,9 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     t = t * t * (3 - 2 * t)
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
     su, sv = du * g, dv * g
+    # 머리카락이 화면 위 테두리에 닿아 잘린 컷은 정수리를 누르지 않아요 (누르면 잘린 머리 끝이 일자로 드러남)
+    if crown > 0.001 and alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 0.02 * fh):
+        crown = 0.0
     if crown > 0.001:
         # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
         tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
@@ -583,21 +603,85 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         for side, sl, dist_ in (('top', (slice(0, 2), slice(None)), yy), ('bottom', (slice(h - 2, h), slice(None)), h - 1 - yy),
                                 ('left', (slice(None), slice(0, 2)), xx), ('right', (slice(None), slice(w - 2, w)), w - 1 - xx)):
             if ((alpha[sl] > 0.5) & inf[sl]).sum() > 0.02 * fh:
-                if side == 'top' and crown > 0.001:
-                    # 정수리를 누를 땐 위 테두리를 붙잡지 않고, 화면에 잘려 있던 머리 끝을 부드럽게 풀어줌
-                    fade = np.clip(yy / max(3.0, 0.06 * fh), 0, 1)
-                    lay_a = lay_a * (fade * fade * (3 - 2 * fade))
-                    continue
                 fs = np.clip(dist_ / mg, 0, 1)
                 ff = np.minimum(ff, fs * fs * (3 - 2 * fs))
         px = xx + (px - xx) * ff
         py = yy + (py - yy) * ff
         # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
         wm = (1 - t).astype(np.float32)
-        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True, layer_alpha=lay_a)
+        ap = person_only(alpha, L, fh)                      # 인물에 붙은 문틀·소품은 배경으로 두고 그대로
+        out = _composite(rgb.astype(np.float32), ap, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
         return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
                     cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), a=float(a), b=float(b_up), amount=round(1 - k, 3))
+
+
+def _straight_edges(a_top, i, j, w):
+    """i..j 열 근처 인물 영역의 좌우 가장자리가 위아래로 곧은 세로선인지 (문틀·기둥 = 곧음, 어깨·팔·머리카락 = 비스듬하거나 굽음)"""
+    pad = int(0.05 * w)
+    x0, x1 = max(0, i - pad), min(w, j + pad + 1)
+    sub = a_top[:, x0:x1] > 0.5
+    rows = np.nonzero(sub[:, (i - x0):(j - x0 + 1)].mean(1) > 0.5)[0]
+    if len(rows) < 0.3 * a_top.shape[0]:
+        return False
+    lefts, rights = [], []
+    for r in rows:
+        line = sub[r]
+        xi = i - x0
+        a = xi
+        while a > 0 and line[a - 1]: a -= 1
+        b = j - x0
+        while b < len(line) - 1 and line[b + 1]: b += 1
+        lefts.append(a); rights.append(b)
+    lefts, rights = np.array(lefts, np.float32), np.array(rights, np.float32)
+    W = sub.shape[1]
+    tol = 0.012 * w
+    ok = False
+    # 진짜 가장자리(창 끝에서 잘린 게 아닌)가 대부분의 줄에 있고, 그 선이 곧게 세로로 뻗어 있으면
+    for e, inside in ((lefts, lefts > 0), (rights, rights < W - 1)):
+        if inside.mean() > 0.7 and float(np.std(e[inside])) < tol:
+            ok = True
+    # 그리고 머리 쪽과는 배경으로 떨어져 있어야 함 (띠 양옆이 모두 인물이면 몸통 안쪽)
+    both_in = ((lefts > 0) & (rights < W - 1)).mean()
+    return ok and both_in > 0.3
+
+
+def person_only(alpha, L, fh=None):
+    """분할 AI 가 인물 옆의 문틀·기둥·벽 모서리까지 인물로 잡을 때가 있어요.
+    '얼굴 옆쪽에서 화면 위부터 턱 높이까지 세로로 꽉 차 있는 좁은 띠'는 사람일 수 없으니 위아래 통째로 배경으로 돌려요.
+    (그래야 머리를 줄이거나 어깨를 밀 때 문틀이 같이 휘지 않음)"""
+    if alpha is None or L is None:
+        return alpha
+    h, w = alpha.shape
+    if fh is None:
+        fh = float(np.linalg.norm(L[10] - L[152]))
+    chin_y = int(np.clip(L[152][1], 8, h - 1))
+    b = alpha[:chin_y] > 0.5
+    cov = b.mean(0)                                          # 열마다 '위에서 턱 높이까지' 인물로 잡힌 비율
+    oval = L[[10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+              148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]]
+    hx0, hx1 = float(oval[:, 0].min() - 0.5 * fh), float(oval[:, 0].max() + 0.5 * fh)   # 머리(머리카락 포함) 가로 범위
+    col = (cov > 0.6)
+    xs = np.arange(w)
+    col &= (xs < hx0) | (xs > hx1)
+    strip = np.zeros(w, bool)
+    i = 0
+    while i < w:
+        if col[i]:
+            j = i
+            while j + 1 < w and col[j + 1]:
+                j += 1
+            if (j - i + 1) < 0.15 * w and _straight_edges(alpha[:chin_y], i, j, w):
+                strip[max(0, i - 3):min(w, j + 4)] = True
+            i = j + 1
+        else:
+            i += 1
+    if not strip.any():
+        return alpha
+    keep = np.ones((h, w), np.float32)
+    keep[:, strip] = 0
+    keep = cv2.GaussianBlur(keep, (0, 0), 2.0)
+    return (alpha * keep).astype(np.float32)

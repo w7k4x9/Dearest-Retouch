@@ -63,7 +63,7 @@ def _pose(rgb_u8, bbox):
     cr = cv2.warpAffine(rgb_u8, M, (W, H), flags=cv2.INTER_LINEAR).astype(np.float32)
     cr = (cr - [123.675, 116.28, 103.53]) / [58.395, 57.12, 57.375]
     sx, sy = head._run(POSE_MODEL, {'input': np.ascontiguousarray(cr.transpose(2, 0, 1)[None].astype(np.float32))})
-    sx, sy = sx[0][:17], sy[0][:17]
+    sx, sy = sx[0], sy[0]                              # 몸 17 + 발 6 + 얼굴 68 + 손 42 = 133
     kp = np.stack([sx.argmax(1) / 2.0, sy.argmax(1) / 2.0], 1) / [W, H] * sc + c - sc / 2
     conf = np.minimum(sx.max(1), sy.max(1))
     return kp.astype(np.float32), conf
@@ -122,6 +122,21 @@ def _silhouette(alpha, L):
     return dict(l=tuple(map(float, pl)), r=tuple(map(float, pr)), src='실루엣')
 
 
+def _hands(kp, cf):
+    """손 보호 구역 [(x, y, 반지름)]: 손 키포인트(21개씩)가 잘 잡힌 손만, 없으면 손목 점"""
+    out = []
+    for rng, wr in ((range(91, 112), 9), (range(112, 133), 10)):
+        idx = [i for i in rng if i < len(cf) and cf[i] > 0.3]
+        if len(idx) >= 5:
+            pts = kp[idx]
+            c = pts.mean(0)
+            r = float(np.linalg.norm(pts - c, axis=1).max()) * 1.25
+            out.append((float(c[0]), float(c[1]), r))
+        elif cf[wr] > 0.3:
+            out.append((float(kp[wr][0]), float(kp[wr][1]), 0.0))
+    return out
+
+
 def check(sh, L, shape):
     """찾은 어깨 점이 말이 되는지 검사. 이상하면 이유(문장), 괜찮으면 None."""
     if sh is None:
@@ -139,6 +154,8 @@ def check(sh, L, shape):
         return '어깨가 너무 넓게 잡힘'
     d = (pr - pl) / (span + 1e-6)
     tilt = float(np.degrees(np.arccos(np.clip(abs(d @ rt), 0, 1))))
+    tilt_img = float(np.degrees(np.arccos(np.clip(abs(d[0]), 0, 1))))   # 고개만 갸웃한 컷도 있어서 화면 가로와도 비교
+    tilt = min(tilt, tilt_img)
     if tilt > 40:
         return f'어깨선이 얼굴에 비해 {tilt:.0f}° 기울게 잡힘'
     if (pl - chin) @ up > -0.05 * fh or (pr - chin) @ up > -0.05 * fh:
@@ -160,6 +177,7 @@ def find(rgb, L, alpha):
     chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
     fh = float(np.linalg.norm(top - chin))
     up = (top - chin) / (fh + 1e-6)
+    hands = []
     if pose_available():
         try:
             ys, xs = np.nonzero(alpha > 0.5)
@@ -170,13 +188,17 @@ def find(rgb, L, alpha):
             wide = np.linalg.norm(ls - rs) > 0.9 * fh
             if cf[5] > 0.3 and cf[6] > 0.3 and below and wide:
                 a, b = (rs, ls) if rs[0] < ls[0] else (ls, rs)
-                sh = dict(l=tuple(map(float, a)), r=tuple(map(float, b)), src='자세 인식')
+                hands = _hands(kp, cf)
+                sh = dict(l=tuple(map(float, a)), r=tuple(map(float, b)), src='자세 인식', hands=hands)
                 if check(sh, L, alpha.shape) is None:
                     return sh
+            else:
+                hands = _hands(kp, cf)
         except Exception:
             pass
     sh = _silhouette(alpha, L)
     why = check(sh, L, alpha.shape)
     if why is not None:
         return dict(bad=why)          # 믿을 만한 어깨 점이 없음 → 안전한 방식으로
+    sh['hands'] = hands
     return sh
