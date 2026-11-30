@@ -742,6 +742,10 @@ def person_only(alpha, L, fh=None, thin=False, hands=()):
     return (alpha * np.clip(keep * 1.1, 0, 1)).astype(np.float32)
 
 
+_FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+              152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
+
+
 def neck(rgb, L, amount, alpha=None):
     """목 굵게. amount 0..0.5 (목 폭을 그만큼 넓힘). 턱 바로 아래부터 쇄골 위까지만, 목 옆으로만.
     인물만 옮기고 배경은 그대로(넓어지는 쪽이라 빈 곳이 안 생겨서 AI 메우기도 거의 안 해요)."""
@@ -778,7 +782,41 @@ def neck(rgb, L, amount, alpha=None):
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     u = (xx - cen[0]) * rt[0] + (yy - cen[1]) * rt[1]
     v = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]
-    wv = _ss((-v - 0.02 * fh) / (0.12 * fh)) * (1 - _ss((-v - 0.55 * fh) / (0.3 * fh)))   # 턱 아래~쇄골 위
+    amt = float(np.clip(amount, 0, 0.6))
+    dmax = amt * hw
+    # 위쪽 경계: 턱 밑선 바로 아래부터 곧장 다 넓힘. 목은 턱 뒤로 들어가는 거라 턱선에서 끊기는 게 자연스럽고,
+    # 턱 밑에서부터 서서히 넓히면 목 옆선이 중간에 꺾여 보임. 얼굴 옆 칸은 옮겨도 얼굴 살을 끌어오지 않게 얼굴 폭을 옆으로 넓혀 잡음.
+    # 위쪽 경계: '턱 높이'가 아니라 '턱선에서 얼마나 떨어졌나'로 잼. 목 옆선은 턱 모서리 밑에서부터 나오니까
+    # 턱선 바로 밑에서부터 넓어져야 곧게 이어짐 (예전엔 턱끝 높이부터 넓혀서 목 옆선이 중간에서 꺾였음).
+    # 턱선 근처는 이동량이 거리보다 작게 → 턱살을 끌어와 턱이 넓어지는 일 없음.
+    fm = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(fm, [np.round(L[_FACE_OVAL, :2]).astype(np.int32)], 1)
+    dist = cv2.distanceTransform((1 - fm).astype(np.uint8), cv2.DIST_L2, 5)
+    rf = max(1.6 * dmax, 0.04 * fh)
+    gon = (L[172][:2] + L[397][:2]).astype(np.float32) / 2
+    vg = (xx - gon[0]) * up[0] + (yy - gon[1]) * up[1]
+    wtop = _ss(dist / rf) * _ss((-vg + 0.05 * fh) / (0.12 * fh))
+    # 아래쪽 경계: 목 옆선이 곧게 내려가다 어깨(승모근)로 벌어지기 시작하는 곳부터 서서히 풀어줌.
+    # 곧은 목 옆선 위에서 풀면 거기서 다시 꺾이니까, 실루엣이 벌어지는 곳을 찾아서 거기서 풀기.
+    yb = None
+    for dv in np.arange(0.15, 1.3, 0.02):
+        q = chin - up * dv * fh
+        ts2 = np.arange(-1.6 * fh, 1.6 * fh, 1.0)
+        pp = q[None] + ts2[:, None] * rt[None]
+        ok2 = (pp[:, 0] >= 0) & (pp[:, 0] < w) & (pp[:, 1] >= 0) & (pp[:, 1] < h)
+        ins2 = np.zeros(len(ts2), bool); pi2 = pp[ok2].astype(int); ins2[ok2] = alpha[pi2[:, 1], pi2[:, 0]] > 0.5
+        c2 = int(np.argmin(np.abs(ts2 - float(np.dot(cen - q, rt)))))
+        if not ins2[c2]:
+            continue
+        a2 = c2
+        while a2 > 0 and ins2[a2 - 1]: a2 -= 1
+        b2 = c2
+        while b2 < len(ts2) - 1 and ins2[b2 + 1]: b2 += 1
+        if (ts2[b2] - ts2[a2]) / 2 > max(1.7 * hw, hw + 0.25 * fh):
+            yb = dv; break
+    yb = 0.7 if yb is None else yb
+    wbot = 1 - _ss((-v - yb * fh) / (0.4 * fh))
+    wv = wtop * wbot * (-v > -0.5 * fh)
     wu = 1 - _ss((np.abs(u) - 1.15 * hw) / (1.1 * hw))                                     # 목 옆까지만
     # 턱 괸 손처럼 목 앞에 손이 있으면 손은 그대로 (자세 인식으로 손 위치)
     try:
@@ -789,7 +827,7 @@ def neck(rgb, L, amount, alpha=None):
             wu = wu * _ss((np.hypot(xx - hq[0], yy - hq[1]) - r_) / (0.2 * fh))
     except Exception:
         pass
-    sc = 1 + float(np.clip(amount, 0, 0.6)) * wv * wu
+    sc = 1 + amt * wv * wu
     su = u / sc
     px = (xx + (su - u) * rt[0]).astype(np.float32)
     py = (yy + (su - u) * rt[1]).astype(np.float32)
