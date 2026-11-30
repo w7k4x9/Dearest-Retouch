@@ -328,6 +328,8 @@ class Engine:
         do_head = bool(opts.get('head')) and float(opts.get('head_amt', 0)) > 0 and head_available()
         fsv = [float(opts.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
         do_face = bool(opts.get('faceshape')) and any(abs(x_) > 0.001 for x_ in fsv)
+        do_neck = bool(opts.get('neck')) and float(opts.get('neck_amt', 0)) > 0 and head_available()
+        nk_amt = float(opts.get('neck_amt', 0.2))
         h_amt = float(opts.get('head_amt', 0.08))
         h_fill = opts.get('head_fill', True) is not False
         h_top = float(opts.get('head_top', 0.15))
@@ -402,7 +404,7 @@ class Engine:
                 prof = colors.get(who) if who else None
             nm = os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src))
             im0 = im
-            if do_nose or do_head or do_widen or prof or do_face:
+            if do_nose or do_head or do_widen or prof or do_face or do_neck:
                 import face
                 L = face.landmarks(im.convert('RGB'))
             # 얼굴을 엉뚱한 곳에서 찾았는지 검사 (캐릭터 밖이거나 크기가 말이 안 되면 얼굴·몸 보정을 건너뜀)
@@ -439,6 +441,10 @@ class Engine:
                 res = Image.fromarray((faceshape.apply(rgbf, L, *fsv) * 255 + 0.5).astype(np.uint8))
                 if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
                 im = res
+            if do_neck and isinstance(L, np.ndarray):
+                import head
+                im, _ = head.neck_pil(im, nk_amt, L, None)
+                al = None
             if do_head:
                 import head
                 im, stt = head.apply_pil(im, h_amt, L, al, fill=h_fill, top=h_top) if L is not None else (im, 'noface')

@@ -740,3 +740,74 @@ def person_only(alpha, L, fh=None, thin=False, hands=()):
             person = np.maximum(person, (np.hypot(xx - hq[0], yy - hq[1]) < r_).astype(np.float32))
         keep = keep * cv2.GaussianBlur(person, (0, 0), max(1.5, k * 0.08))
     return (alpha * np.clip(keep * 1.1, 0, 1)).astype(np.float32)
+
+
+def neck(rgb, L, amount, alpha=None):
+    """목 굵게. amount 0..0.5 (목 폭을 그만큼 넓힘). 턱 바로 아래부터 쇄골 위까지만, 목 옆으로만.
+    인물만 옮기고 배경은 그대로(넓어지는 쪽이라 빈 곳이 안 생겨서 AI 메우기도 거의 안 해요)."""
+    if L is None or amount <= 0.001:
+        return rgb
+    h, w = rgb.shape[:2]
+    if alpha is None:
+        alpha = segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(top - chin))
+    if fh < 20:
+        return rgb
+    up = (top - chin) / (fh + 1e-6)
+    rt = np.array([-up[1], up[0]], np.float32)
+    # 목 가운데·반폭: 턱 아래 0.3fh 높이에서 실루엣 폭 (얼굴 가로 방향으로)
+    nk = chin - up * 0.3 * fh
+    ts = np.arange(-1.2 * fh, 1.2 * fh, 1.0)
+    pts = nk[None] + ts[:, None] * rt[None]
+    ok = (pts[:, 0] >= 0) & (pts[:, 0] < w) & (pts[:, 1] >= 0) & (pts[:, 1] < h)
+    ins = np.zeros(len(ts), bool)
+    pi = pts[ok].astype(int); ins[ok] = alpha[pi[:, 1], pi[:, 0]] > 0.5
+    mid = len(ts) // 2
+    if ins[mid]:
+        a_ = mid
+        while a_ > 0 and ins[a_ - 1]: a_ -= 1
+        b_ = mid
+        while b_ < len(ts) - 1 and ins[b_ + 1]: b_ += 1
+        hw = float(np.clip((ts[b_] - ts[a_]) / 2, 0.18 * fh, 0.45 * fh))
+        cen = nk + rt * float((ts[a_] + ts[b_]) / 2)
+        if (ts[b_] - ts[a_]) / 2 > 0.6 * fh:           # 목이 아니라 어깨까지 붙어 잡힘 → 얼굴 폭으로 어림
+            hw, cen = 0.3 * fh, nk
+    else:
+        hw, cen = 0.3 * fh, nk
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = (xx - cen[0]) * rt[0] + (yy - cen[1]) * rt[1]
+    v = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]
+    wv = _ss((-v - 0.02 * fh) / (0.12 * fh)) * (1 - _ss((-v - 0.55 * fh) / (0.3 * fh)))   # 턱 아래~쇄골 위
+    wu = 1 - _ss((np.abs(u) - 1.15 * hw) / (1.1 * hw))                                     # 목 옆까지만
+    # 턱 괸 손처럼 목 앞에 손이 있으면 손은 그대로 (자세 인식으로 손 위치)
+    try:
+        import shoulder
+        sh = shoulder.find(rgb, L, alpha) if shoulder.pose_available() else None
+        for hq in ((sh or {}).get('hands') or []):
+            r_ = max(0.25 * fh, hq[2] * 1.2 if len(hq) > 2 else 0)
+            wu = wu * _ss((np.hypot(xx - hq[0], yy - hq[1]) - r_) / (0.2 * fh))
+    except Exception:
+        pass
+    sc = 1 + float(np.clip(amount, 0, 0.6)) * wv * wu
+    su = u / sc
+    px = (xx + (su - u) * rt[0]).astype(np.float32)
+    py = (yy + (su - u) * rt[1]).astype(np.float32)
+    wm = np.clip((sc - 1) / max(amount, 1e-3), 0, 1).astype(np.float32)
+    ap = person_only(alpha, L, fh)
+    return _composite(rgb.astype(np.float32), ap, px, py, wm, fh)
+
+
+def neck_pil(im, amount, L=None, alpha=None):
+    from PIL import Image as _I
+    rgb_im = im.convert('RGB')
+    if L is None:
+        import face
+        L = face.landmarks(rgb_im)
+    if L is None:
+        return im, 'noface'
+    out = neck(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha)
+    res = _I.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8))
+    if im.mode == 'RGBA':
+        res.putalpha(im.getchannel('A'))
+    return res, 'done'
