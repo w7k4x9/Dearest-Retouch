@@ -71,11 +71,26 @@ def apply(rgb, L, width=0.0, jaw=0.0, gap=0.0, eye=0.0, mid=0.0):
         out = _hscale(out, xx, yy, u, rt, 1 + float(np.clip(width, -0.2, 0.15)) * wv * wu)
 
     if abs(jaw) > 0.001:
-        # 턱(코 밑~턱선)만 가로로. + 로 넓히면 각진 턱. 광대 위는 그대로.
-        wv = (1 - _ss((v - v_nose) / (0.12 * fh))) * _ss((v + 0.2 * fh) / (0.25 * fh))
-        wu = 1 - _ss((np.abs(u) - 1.1 * half_w) / (0.8 * half_w))
-        corner = _ss(np.abs(u) / (0.6 * half_w))                   # 턱 끝보다 턱 모서리 쪽을 더
-        out = _hscale(out, xx, yy, u, rt, 1 + float(np.clip(jaw, -0.2, 0.25)) * wv * wu * (0.5 + 0.5 * corner))
+        # 턱: 턱 모서리(귀 아래 각진 곳) 두 군데에 붓을 대고 바깥(+, 각진 남자 턱) 또는 안쪽(-, 갸름한 V라인)으로.
+        # 볼·턱 끝(가운데)은 거의 안 움직여서 얼굴이 부어 보이지 않아요.
+        A = float(np.clip(jaw, -0.2, 0.25)) * half_w * 0.6
+        R = 0.3 * fh
+        corners = []
+        for gi in (172, 397):
+            g = L[gi].astype(np.float32)
+            sgn = 1.0 if (g - eye_c) @ rt > 0 else -1.0
+            dvec = sgn * rt * 0.9 - up * 0.35                     # 바깥 + 살짝 아래
+            dvec = dvec / (np.linalg.norm(dvec) + 1e-6)
+            corners.append((g, dvec))
+
+        def disp_jaw(X, Y):
+            Dx = np.zeros_like(X); Dy = np.zeros_like(Y)
+            for g, dv in corners:
+                ox, oy = X - g[0], Y - g[1]
+                k_ = np.clip(1 - (ox * ox + oy * oy) / (R * R), 0, 1) ** 2
+                Dx += A * k_ * dv[0]; Dy += A * k_ * dv[1]
+            return Dx, Dy
+        out = _forward(out, xx, yy, disp_jaw)
 
     if abs(gap) > 0.001:
         # 미간: 두 눈(눈썹 아래~눈 밑)을 덩어리째 가운데 쪽(-) 또는 바깥쪽(+)으로
