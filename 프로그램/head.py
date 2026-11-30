@@ -434,32 +434,33 @@ def widen(rgb, L, amount, alpha=None):
         body_w = cv2.GaussianBlur(np.clip(cv2.dilate(mine, np.ones((15, 15), np.uint8)), 0, 1).astype(np.float32), (0, 0), max(3.0, half * 0.08))
         hands = [np.array(q, np.float32) for q in (sh.get('hands') or [])]
 
-        # 목 반폭: 실루엣에서 턱 아래 목 높이의 폭
-        nk_c = chin - up * 0.3 * fh
-        ts_ = np.arange(-1.5 * fh, 1.5 * fh, 1.0)
-        pts_ = nk_c[None] + ts_[:, None] * d[None]
-        ok_ = (pts_[:, 0] >= 0) & (pts_[:, 0] < w) & (pts_[:, 1] >= 0) & (pts_[:, 1] < h)
-        ins_ = np.zeros(len(ts_), bool)
-        pi_ = pts_[ok_].astype(int); ins_[ok_] = alpha[pi_[:, 1], pi_[:, 0]] > 0.5
-        mid_ = len(ts_) // 2
-        if ins_[mid_]:
-            a_ = mid_
-            while a_ > 0 and ins_[a_ - 1]: a_ -= 1
-            b_ = mid_
-            while b_ < len(ts_) - 1 and ins_[b_ + 1]: b_ += 1
-            neck_hw = float(np.clip((b_ - a_) / 2, 0.15 * fh, 0.45 * half))
-        else:
-            neck_hw = float(np.clip(0.25 * fh, 0.15 * fh, 0.45 * half))
-        ncen = float((nk_c - c) @ d)                       # 목 가운데(어깨선 방향 좌표)
-        tip = 0.85 * half                                  # 여기부터 바깥은 통째로 이동
+        # 부풀리기(포토샵 유동화 '부풀리기' 붓): 어깨 관절이 아니라 '보이는 어깨 둥근 부분' 위에 붓을 대요.
+        # 관절 점에서 머리 쪽으로 올라가 실루엣이 끝나는 곳(어깨 윗선)을 찾고, 그 사이 가운데쯤이 붓 중심.
+        def cap_of(q):
+            step = max(1.0, half / 200)
+            t_ = 0.0
+            while t_ < 1.2 * half:
+                x_, y_ = q + n * (t_ + step)
+                if not (0 <= x_ < w and 0 <= y_ < h) or alpha[int(y_), int(x_)] < 0.5:
+                    break
+                t_ += step
+            return q + n * (t_ * 0.45), t_
+        caps = []
+        for q, sgn in ((pl, -1.0), (pr, 1.0)):
+            cq, top_d = cap_of(q)
+            caps.append((cq, sgn))
+        R = 0.6 * half
+        s_b = float(min(1.1, amount * half / (0.286 * R) * 0.6))     # 부풀리는 세기 (접힘 없게 상한)
+        A_out = amount * half * 0.45                                    # 살짝 바깥으로도
 
         def disp(X, Y):
-            pcoord = (X - c[0]) * d[0] + (Y - c[1]) * d[1] - ncen
-            scoord = (X - c[0]) * n[0] + (Y - c[1]) * n[1]
-            ramp = _ss((np.abs(pcoord) - neck_hw) / max(1.0, tip - neck_hw))
-            vw = _ss((0.8 * s_ch - scoord) / (0.4 * s_ch))      # 턱 높이부터 위(얼굴·머리)는 안 움직임
-            mag = A * ramp * vw * np.sign(pcoord)
-            Dx = mag * d[0]; Dy = mag * d[1]
+            Dx = np.zeros_like(X); Dy = np.zeros_like(Y)
+            for cq, sgn in caps:
+                ox, oy = X - cq[0], Y - cq[1]
+                r2 = (ox * ox + oy * oy) / (R * R)
+                k_ = np.clip(1 - r2, 0, 1) ** 2
+                Dx += s_b * ox * k_ + sgn * A_out * k_ * d[0]
+                Dy += s_b * oy * k_ + sgn * A_out * k_ * d[1]
             bw = cv2.remap(body_w, X.astype(np.float32), Y.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             for hq in hands:      # 어깨 근처에 손이 있으면(문틀을 잡은 손 등) 손은 그대로
                 rr_ = max(0.28 * half, hq[2] if len(hq) > 2 else 0)
