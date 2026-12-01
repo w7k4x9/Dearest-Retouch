@@ -821,7 +821,8 @@ MAX_HEAD, MAX_NECK, MAX_WIDEN = 0.15, 0.25, 0.15   # 슬라이더 안전 범위 
 
 
 def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
-    """셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
+    """1.3.1 방식 그대로 (사용자가 만족했던 버전): 얼굴 가운데 중심 오므리기 + 정수리 누르기(위가 잘린 컷도 적용).
+    셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
     잘라내고 붙이는 게 아니라 픽셀을 밀어 넣는 방식이라 이음새·빈자리 메우기가 없어요.
     머리 범위는 애니 분할 AI(머리카락까지)로 찾고, 없으면 얼굴 랜드마크로 어림해요.
     rgb float32 0..1, amount 0..0.3. 반환 (결과, 정보 dict)"""
@@ -874,11 +875,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     # 오므리는 중심 = 얼굴 가운데(코 근처). 얼굴이 제자리에서 작아지고, 머리카락은 그만큼 얼굴 쪽으로 따라와요.
     fc = L[FACE_OVAL_IDX].astype(np.float32).mean(0)
     cu = float((fc - chin) @ rt); cv = float((fc - chin) @ up)
-    # 세로 중심은 턱 가까이: 머리가 목 위에 앉은 채로 작아져요. (얼굴 가운데로 오므리면 턱이 올라가서 목이 길어 보였음)
-    # 포토샵 유동화 '오목'처럼 머리(얼굴+머리카락) 한가운데에 브러시를 대고 오므려요.
-    # 정수리 높이: 위가 잘린 컷은 화면 밖이라 얼굴 높이로 어림해요 (정수리 내리기에 씀).
-    crown_v = max(v1, 1.45 * fh) if (alpha is not None and (alpha[0:2] > 0.5).sum() > 2 * 0.25 * fh) else v1
-    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh))      # 1.6 때처럼 얼굴 가운데 (더 위로 잡으면 턱이 올라가 목이 길어 보임)
+    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh))
     # 머리(머리카락 포함) 끝까지의 거리 → 타원 크기. 턱까지는 꼭 들어가게.
     a = float(np.clip(max(cu - u0, u1 - cu), 0.55 * fh, 1.3 * fh))
     b_up = float(np.clip(v1 - cv, 0.6 * fh, 1.3 * fh))
@@ -899,15 +896,11 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     rho = np.sqrt((du / a) ** 2 + (dv / bv) ** 2)
     r1 = k * 1.02
     # 머리 바깥으로 얼굴 높이의 0.55배 거리 안에서 서서히 원래대로 (배경·어깨는 거의 그대로)
-    # 머리 바깥 '서서히 원래대로' 구간 폭: 방향에 따라 끊김 없이 이어지게 (예전엔 대각선에서 폭이 갑자기 바뀌어 잘린 자국이 생겼음)
-    ang_len = np.sqrt((du / a) ** 2 + (dv / bv) ** 2) + 1e-6
-    r_eff = np.hypot(du, dv) / ang_len                      # 이 방향으로 타원 반지름(픽셀)
-    w_px = 0.55 * fh + (w_down - 0.55 * fh) * _ss(-dv / (0.4 * fh))   # 위·옆은 0.55fh, 턱 아래로 갈수록 w_down 으로 부드럽게
-    width = w_px / np.maximum(r_eff, 1.0)
+    along_v = np.abs(dv) * a > np.abs(du) * bv
+    width = np.where(along_v, np.where(dv >= 0, 0.55 * fh, w_down) / bv, 0.55 * fh / a)
     t = np.clip((rho - r1) / width, 0, 1)
     if head_wm is not None and alpha is not None:
-        # 머리 전체(머리카락 실루엣 포함)가 똑같은 배율로 작아지게: 타원 밖으로 삐져나온 머리카락(옆으로 뻗은 머리·
-        # 높이 솟은 머리·턱 옆까지 내려온 머리)도 '서서히' 구간이 아니라 얼굴과 같은 배율로. 줄어든 머리 둘레부터 원래대로.
+        # (1.8.4 추가) 타원 밖으로 삐져나온 머리카락도 얼굴과 같은 배율로: 줄어든 머리 모양 둘레부터 원래대로
         H = ((head_wm > 0.5) & (alpha > 0.3) & (dv + cv > -0.05 * fh)).astype(np.uint8)
         rc = max(3, int(round(0.04 * fh)))
         H = cv2.morphologyEx(H, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rc + 1, 2 * rc + 1)))
@@ -918,43 +911,20 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
                        cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) > 0.5
         R = Hs | (rho <= r1)
         d = cv2.distanceTransform((~R).astype(np.uint8), cv2.DIST_L2, 5)
-        t = np.minimum(t, np.clip(d / np.maximum(w_px, 1.0), 0, 1))
-        _dbg['head_full'] = float(Hs.sum()) / max(1.0, float((rho <= r1).sum()))
+        wpx = np.where(along_v, np.where(dv >= 0, 0.55 * fh, w_down), 0.55 * fh)
+        t = np.minimum(t, np.clip(d / np.maximum(wpx, 1.0), 0, 1))
     t = t * t * (3 - 2 * t)
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
     su, sv = du * g, dv * g
-    # 머리카락이 화면 위 테두리에 닿아 잘린 컷은 정수리를 누르지 않아요 (누르면 잘린 머리 끝이 일자로 드러남)
-    # 머리카락이 위 테두리에 닿아 잘린 컷인지 (정수리 누르기와 상관없이 판단)
-    # 머리 몇 가닥만 닿은 건 잘린 컷이 아님 (머리 덩어리가 얼굴 폭의 1/4 이상 닿아야)
-    cut_top = alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 2 * 0.25 * fh)
+    if crown > 0.001:
+        # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
+        tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
+        tp = float(np.clip(crown * tall, 0, 0.45))
+        d0 = (fh - cv) * k                          # 결과 그림에서 이마선 높이(가운데 기준)
+        ramp = _ss((dv - d0) / (0.15 * fh))
+        sv = sv + np.maximum(dv - d0, 0) * tp * ramp * (1 - t) * g
     px = chin[0] + (su + cu) * rt[0] + (sv + cv) * up[0]
     py = chin[1] + (su + cu) * rt[1] + (sv + cv) * up[1]
-    if crown > 0.001:
-        # 정수리 내리기: 오므린 뒤 정수리 쪽 머리를 포토샵 '뒤틀기' 브러시로 아래로 밀어 내려요.
-        # 이마선 아래(이마·얼굴)는 안 움직이고, 이마선 위 머리카락만 내려와요.
-        # 위가 잘린 컷은 화면 위 끝은 붙잡고 그 사이 머리를 아래로 밀어요 (위 끝이 일자로 드러나지 않게).
-        cc = float(np.clip(crown, 0, 0.45))
-        vd = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1] - cv     # 결과 그림 기준 세로 (가운데 기준)
-        ud = (xx - chin[0]) * rt[0] + (yy - chin[1]) * rt[1] - cu
-        d_fore = (fh - cv) * k                                       # 결과 그림에서 이마선
-        if cut_top:
-            ue, ve = float(up[0]), float(up[1])
-            to_top = np.where(-ve > 1e-6, yy / max(-ve, 1e-6), 1e9)  # 위쪽으로 화면 끝까지 거리
-            E = vd + np.minimum(to_top, 1e9)
-            x = np.clip((vd - d_fore) / np.maximum(E - d_fore, 1.0), 0, 1)
-            prof = np.sin(np.pi * x)                                 # 이마선·위 끝 0, 가운데 1
-            span = np.maximum(E - d_fore, 1.0)
-            Dv = cc * 0.5 * span * prof
-        else:
-            top_v = (crown_v - cv) * k                               # 결과 그림에서 정수리
-            ramp = _ss((vd - d_fore) / max(0.25 * (top_v - d_fore), 0.05 * fh))
-            Dv = cc * 0.6 * max(top_v - d_fore, 0.1 * fh) * ramp
-        Dv = Dv * (1 - _ss((np.abs(ud) - a * k) / (0.5 * fh)))       # 머리 폭 밖은 서서히 0
-        qx = (xx + up[0] * Dv).astype(np.float32); qy = (yy + up[1] * Dv).astype(np.float32)
-        px = cv2.remap(px.astype(np.float32), qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        py = cv2.remap(py.astype(np.float32), qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        t = cv2.remap(t.astype(np.float32), qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        t = np.minimum(t, 1 - np.clip(Dv / max(0.02 * fh, 1.0), 0, 1))
     # 화면 가장자리는 움직이지 않게(밖에서 끌어올 그림이 없으니 번짐 방지)
     edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
     f = np.clip(edge / max(4.0, 0.3 * fh), 0, 1); f = f * f * (3 - 2 * f)
@@ -964,15 +934,14 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         inf = (1 - t) > 0.05
         mg = max(4.0, 0.3 * fh)
         ff = np.ones((h, w), np.float32)
-        lay_a = None
+        lay_a = alpha
         for side, sl, dist_ in (('top', (slice(0, 2), slice(None)), yy), ('bottom', (slice(h - 2, h), slice(None)), h - 1 - yy),
                                 ('left', (slice(None), slice(0, 2)), xx), ('right', (slice(None), slice(w - 2, w)), w - 1 - xx)):
             if ((alpha[sl] > 0.5) & inf[sl]).sum() > 0.02 * fh:
-                if side == 'top' and not cut_top:
-                    # 머리 몇 가닥만 위 테두리에 닿은 컷에서 정수리를 누를 땐 위 테두리를 붙잡지 않아요
-                    # (붙잡으면 가닥 끝이 위에 떨어져 남음). 테두리에서 잘려 있던 가닥 끝만 살짝 흐리게.
-                    fade = np.clip(yy / max(3.0, 0.05 * fh), 0, 1)
-                    lay_a = fade * fade * (3 - 2 * fade)
+                if side == 'top' and crown > 0.001:
+                    # 정수리를 누를 땐 위 테두리를 붙잡지 않고, 화면에 잘려 있던 머리 끝을 부드럽게 풀어줌
+                    fade = np.clip(yy / max(3.0, 0.06 * fh), 0, 1)
+                    lay_a = lay_a * (fade * fade * (3 - 2 * fade))
                     continue
                 fs = np.clip(dist_ / mg, 0, 1)
                 ff = np.minimum(ff, fs * fs * (3 - 2 * fs))
@@ -980,13 +949,13 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         py = yy + (py - yy) * ff
         # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
         wm = (1 - t).astype(np.float32)
-        # 인물에 붙은 문틀·소품은 '안 움직이게'(알파를 깎지 않음 → 잘못 판정돼도 구멍이 안 남)
+        # 인물에 붙은 문틀·소품은 '안 움직이게'
         gate = _gate_from(alpha, person_only(alpha, L, fh), fh)
         if gate is not None:
             px = xx + (px - xx) * gate
             py = yy + (py - yy) * gate
         out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True, layer_alpha=lay_a)
-        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True, crown=('cut' if cut_top else 'down') if crown > 0.001 else None)
+        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
