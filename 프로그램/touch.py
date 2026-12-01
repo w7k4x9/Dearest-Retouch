@@ -13,6 +13,34 @@ import numpy as np
 import cv2
 
 
+# 이 장만 ± : 모든 장 값에 더하거나 빼는 슬라이더. (스위치, 최소, 최대)
+DELTA_KEYS = {'head_amt': ('head', 0.0, 0.15), 'head_top': ('head', 0.0, 0.45), 'neck_amt': ('neck', 0.0, 0.35),
+              'widen_amt': ('widen', 0.0, 0.15), 'face_w': ('faceshape', -0.15, 0.1), 'face_jaw': ('faceshape', -0.15, 0.2),
+              'face_eye': ('faceshape', -0.15, 0.25), 'face_mid': ('faceshape', -0.2, 0.15)}
+
+
+def eff_fx(fx, per):
+    """모든 장 설정(fx)에 이 장의 ± 를 더한 설정. 모든 장에서 꺼져 있던 보정도 이 장에서 + 하면 이 장만 켜져요."""
+    dd = (per or {}).get('d') or {}
+    if not dd:
+        return fx
+    out = dict(fx)
+    for k, (sw, lo, hi) in DELTA_KEYS.items():
+        dv = float(dd.get(k, 0) or 0)
+        if abs(dv) < 1e-6:
+            continue
+        if k == 'head_top' and not (out.get('head') or abs(float(dd.get('head_amt', 0) or 0)) > 1e-6):
+            continue
+        base = float(out.get(k, 0) or 0) if out.get(sw) else 0.0
+        v = min(hi, max(lo, base + dv))
+        out[k] = v
+        if k != 'head_top':
+            out[sw] = bool(out.get(sw)) or abs(v) > 1e-4
+    if out.get('head') and float(out.get('head_amt', 0) or 0) <= 1e-4:
+        out['head'] = False
+    return out
+
+
 def has_ops(per):
     return bool(per) and bool(per.get('pins') or per.get('push') or per.get('erase'))
 

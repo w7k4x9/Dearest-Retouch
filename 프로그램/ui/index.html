@@ -323,6 +323,27 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
 .grip.r{top:0;right:0;width:5px;bottom:14px;cursor:ew-resize}
 .grip.b{left:0;bottom:0;height:5px;right:14px;cursor:ns-resize}
 .grip.rb{right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize}
+
+/* 이 장만: 보관함 인스펙터처럼 회색 묶음 칸 */
+.onehead{display:flex;align-items:center;justify-content:space-between;margin:2px 0 10px}
+.onehead b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grp{background:var(--grp, rgba(127,127,127,.08));border-radius:10px;padding:8px 10px 10px;margin-bottom:10px}
+.grp-h{font-size:11.5px;font-weight:600;color:var(--text2);margin:0 0 6px;display:flex;gap:6px;align-items:baseline}
+#oneBody .tools{position:static;transform:none;display:grid !important;grid-template-columns:1fr 1fr;gap:4px;padding:0;background:none;backdrop-filter:none}
+#oneBody .tools button{color:var(--text);background:var(--ctl);box-shadow:var(--shadow);height:32px;justify-content:flex-start;font-weight:500}
+#oneBody .tools button:hover{background:var(--ctl)}
+#oneBody .tools button.on{background:var(--accent,#0a84ff);color:#fff}
+#oneBody .tools button kbd{margin-left:auto;font:inherit;font-size:10.5px;opacity:.55}
+.sl.dl .v{min-width:44px}
+.sl.dl .dlsub{color:var(--text3);margin-top:2px;min-height:14px}
+.sl.dl.chg .v{color:var(--accent,#0a84ff);font-weight:600}
+.tabrow{padding:8px 12px 6px;border-bottom:1px solid var(--line)}
+#inspBody section[data-g]{display:none}
+#inspBody[data-g="color"] section[data-g="color"],#inspBody[data-g="body"] section[data-g="body"],#inspBody[data-g="out"] section[data-g="out"]{display:block}
+
+.insp .insp-body > .sec{background:var(--grp, rgba(127,127,127,.075));border:0;border-radius:10px;margin:10px 12px;padding:2px 12px 10px}
+.insp .insp-body > .sec .sec-h{height:32px}
+.insp .tabrow .seg button{padding:4px 6px}
 </style>
 </head>
 <body>
@@ -372,14 +393,6 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
       <div class="cropwrap" id="cropView" style="display:none"></div>
       <div class="namelist" id="nameList"></div>
       <div class="spin" id="spin"></div><div class="qtag" id="qtag"></div>
-      <div class="tools" id="tools">
-        <button data-t="view" class="on" title="보기: 끌면 화면 이동, 휠 확대 (V)">✋ 보기</button><span class="sep"></span>
-        <button data-t="pin" title="핀: 클릭해서 핀을 꽂고, 핀을 끌면 그 부분이 고무판처럼 휘어요. 안 움직일 곳에도 핀을 꽂아 붙잡아요 (P)">📍 핀</button>
-        <button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)">👉 밀기</button>
-        <button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)">✨ 광택 지우개</button>
-        <button data-t="fix" title="고정 칠하기: 벽·창틀처럼 캐릭터랑 같이 휘면 안 되는 곳을 칠해서 붙잡아요 (F)">🧱 고정 칠하기</button>
-        <button data-t="sh" id="shToolBtn" title="어깨 점: 파란 점을 끌어서 어깨 위치를 직접 잡아요 (S)">🔵 어깨 점</button>
-      </div>
       <div class="topt" id="topt"></div>
       <div class="zoomctl" id="zoomCtl"><span class="vseg" id="viewSeg"><button data-v="split" class="on" title="가운데 선으로 원본·보정 비교">분할</button><button data-v="side" title="원본·보정 나란히">나란히</button><button data-v="after" title="보정본만">보정본</button></span><span class="zsep"></span><button id="diffBtn" onclick="toggleDiff()" title="머리·어깨·색 바꾸기·코 광택으로 바뀐 곳을 빨간 테두리로 표시 (색감 보정은 제외)">바뀐 곳</button><span class="zsep"></span><button data-z="out" title="축소 (-)">−</button><button class="pct" data-z="fit" title="화면에 맞추기 (0)">100%</button><button data-z="in" title="확대 (+)">+</button><button data-z="fit" title="화면에 맞추기 (0) · 그림 더블클릭으로도 돼요">맞춤</button><button data-z="actual" title="실제 크기 (1)">1:1</button></div>
       <div class="errbar" id="errbar"></div>
@@ -392,10 +405,10 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     <div class="pane" id="paneFix">
     <div class="insp-top pywebview-drag-region"><div class="seg inseg full" id="inspSeg"><button data-p="all" class="on" title="모든 장에 똑같이 들어가는 보정">모든 장</button><button data-p="one" title="지금 보는 이 장만 따로 손보기 (핀·밀기·광택 지우개·어깨 점)">이 장만</button></div>
     </div>
+    <div class="tabrow" id="tabRow"><div class="seg full" id="allTabs"><button data-g="color" class="on">프리셋·색감</button><button data-g="body">얼굴·몸</button><button data-g="out">저장</button></div></div>
     <div class="cfgbar" id="cfgBar"></div>
-    <div class="insp-body" id="inspBody">
-      <div class="flow"><b>① 모든 장</b> 프리셋·얼굴·몸을 정하고 → <b>② 이 장만</b> 이상한 장은 핀·밀기·광택 지우개로 손보고 → <b>③ 처리하기</b></div>
-      <section class="sec" id="secPreset">
+    <div class="insp-body" id="inspBody" data-g="color">
+      <section class="sec" id="secPreset" data-g="color">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>프리셋</div>
         <div class="sec-b">
           <div class="presets" id="presetGrid"></div>
@@ -403,7 +416,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="modrow" id="modRow" style="display:none"><span class="muted"><span id="modName"></span> · 수정됨</span><button class="btn" onclick="openSave()">프리셋으로 저장…</button></div>
         </div>
       </section>
-      <section class="sec closed" id="secTint">
+      <section class="sec" id="secTint" data-g="color">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>색감<span class="rt tiny secsum"></span></div>
         <div class="sec-b">
           <div class="sl" data-k="tint_hue"><div class="lb"><span>틴트 색</span><div class="dots" id="tintDots"></div></div><input type="range" class="hue" min="0" max="360" step="1"></div>
@@ -412,14 +425,14 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="sl" data-k="shadow_amt"><div class="lb"><span>그림자 세기</span><span class="v"></span></div><input type="range" min="0" max="12" step="0.1"></div>
         </div>
       </section>
-      <section class="sec closed" id="secSat">
+      <section class="sec" id="secSat" data-g="color">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>채도<span class="rt tiny secsum"></span></div>
         <div class="sec-b">
           <div class="sl" data-k="sat"><div class="lb"><span>전체 채도</span><span class="v"></span></div><input type="range" min="0.5" max="1.2" step="0.01"></div>
           <div class="sl" data-k="strong"><div class="lb"><span>튀는 색 남기기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
         </div>
       </section>
-      <section class="sec closed" id="secTone">
+      <section class="sec" id="secTone" data-g="color">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>톤<span class="rt tiny secsum"></span></div>
         <div class="sec-b">
           <div class="sl" data-k="bright"><div class="lb"><span>밝기</span><span class="v"></span></div><input type="range" min="-0.5" max="0.5" step="0.01"></div>
@@ -429,7 +442,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="sl" data-k="mix" style="margin-top:6px"><div class="lb"><span><b style="font-weight:600">보정 강도</b></span><span class="v"></span></div><input type="range" min="0" max="1.5" step="0.01"></div>
         </div>
       </section>
-      <section class="sec" id="secColor">
+      <section class="sec" id="secColor" data-g="color">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>캐릭터 색</div>
         <div class="sec-b">
           <div class="chips" id="charChips"></div>
@@ -459,7 +472,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="note">파일 이름이 <code>노아_…</code>로 시작하거나 <code>노아</code> 폴더 안에 있으면 노아 설정이 들어가요. 바뀐 곳은 위쪽 ‘바뀐 곳’ 버튼을 누르면 빨갛게 보여요.</div>
         </div>
       </section>
-      <section class="sec" id="secFace">
+      <section class="sec" id="secFace" data-g="body">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>얼굴·몸<span class="rt tiny" id="faceSum"></span></div>
         <div class="sec-b">
           <div class="opt"><span>코 광택 지우기</span><input type="checkbox" class="sw" id="nose" onchange="onFx()"></div>
@@ -471,20 +484,20 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           </div>
           <div class="opt" style="margin-top:6px"><span>머리 작게</span><input type="checkbox" class="sw" id="head" onchange="onFx()"></div>
           <div id="headOpts">
-            <div class="fx sl" data-f="head_amt"><div class="lb"><span>줄이는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.2" step="0.005"></div>
-            <div class="fx sl" data-f="head_top"><div class="lb"><span>정수리 누르기 (뜬 머리)</span><span class="v"></span></div><input type="range" min="0" max="0.4" step="0.01"></div>
+            <div class="fx sl" data-f="head_amt"><div class="lb"><span>줄이는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.15" step="0.005"></div>
+            <div class="fx sl" data-f="head_top"><div class="lb"><span>정수리 낮추기</span><span class="v"></span></div><input type="range" min="0" max="0.45" step="0.01"></div>
             <div class="opt sub"><span>배경은 그대로 (드러난 곳 AI로 메우기)</span><input type="checkbox" class="sw" id="headFill" onchange="onFx()"></div>
-            <div class="note" id="headStatus">셀카 앱 “얼굴 작게”처럼 머리카락까지 얼굴 쪽으로 부드럽게 오므려요.</div>
+            <div class="note" id="headStatus">턱은 제자리에 두고 머리(머리카락 포함)를 작게 해요. 목이 길어지지 않아요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>어깨 넓히기 (가로)</span><input type="checkbox" class="sw" id="widen" onchange="onFx()"></div>
           <div id="widenOpts">
-            <div class="fx sl" data-f="widen_amt"><div class="lb"><span>넓히는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.25" step="0.005"></div>
+            <div class="fx sl" data-f="widen_amt"><div class="lb"><span>넓히는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.15" step="0.005"></div>
             <div class="note" id="widenWarn" style="color:#b25000;display:none"></div>
             <div class="note adv">자세 인식 AI로 어깨를 찾아, 어깨 둥근 부분에 유동화 “부풀리기” 붓을 대요. 목·얼굴은 그대로예요. “바뀐 곳”을 켜면 찾은 어깨 점이 파란 점으로 보여요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>목 굵게</span><input type="checkbox" class="sw" id="neckOn" onchange="onFx()"></div>
           <div id="neckOpts">
-            <div class="fx sl" data-f="neck_amt"><div class="lb"><span>굵기</span><span class="v"></span></div><input type="range" min="0.05" max="0.5" step="0.01"></div>
+            <div class="fx sl" data-f="neck_amt"><div class="lb"><span>굵기</span><span class="v"></span></div><input type="range" min="0.05" max="0.35" step="0.01"></div>
             <div class="note adv">턱 바로 아래부터 쇄골 위까지, 목 옆선만 바깥으로 넓혀요. 목 앞에 손이 있으면 손은 그대로예요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>얼굴형 다듬기</span><input type="checkbox" class="sw" id="faceOn" onchange="onFx()"></div>
@@ -505,7 +518,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div style="margin-top:8px"><button class="linkbtn" style="padding:2px 0;color:var(--text2)" onclick="toggleAdv(this)">설명 보기</button></div>
         </div>
       </section>
-      <section class="sec">
+      <section class="sec" data-g="out">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>출력</div>
         <div class="sec-b">
           <div class="opt"><span>2배 확대 (AI)</span><input type="checkbox" class="sw" id="upscale" checked onchange="saveLast()"></div>
@@ -522,16 +535,12 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     </div>
     <div class="insp-body" id="oneBody" hidden>
       <div class="onebox">
-        <h4 id="oneName">이 장</h4>
-        <div class="note" style="margin-top:0">그림 위 도구 막대에서 골라요: 📍 핀(P) · 👉 밀기(B) · ✨ 광택 지우개(E) · 🧱 고정 칠하기(F) · 🔵 어깨 점(S) · ✋ 보기(V)</div>
-        <div class="opt" style="margin-top:10px" title="켜면 캐릭터만 움직이고 배경은 그대로 둬요 (드러난 곳만 메움)"><span>캐릭터만 움직이기 (배경은 그대로)</span><input type="checkbox" class="sw" id="oneChar" checked onchange="setPer(d => d.char = this.checked)"></div>
-        <h4>이 장은 빼기</h4>
-        <div class="opt"><span>얼굴·몸 보정 빼기 (색감만)</span><input type="checkbox" class="sw" id="oneOff" onchange="setPer(d => d.off = this.checked)"></div>
-        <div class="opt"><span>어깨 넓히기만 빼기</span><input type="checkbox" class="sw" id="oneWidenOff" onchange="setPer(d => d.widen_off = this.checked)"></div>
-        <h4>손댄 것</h4>
-        <div class="onesum" id="oneSum"></div>
-        <div style="display:flex;gap:6px;margin-top:8px"><button class="btn" onclick="perUndo()">하나 되돌리기 (Ctrl+Z)</button><button class="btn" onclick="perClear()">이 장 처음으로</button></div>
-        <div class="note" style="margin-top:12px">여기서 손본 건 ‘처리하기’를 누르면 <b>이 장에만</b> 들어가요. 손본 장은 아래 목록에 빨간 점이 붙어요. 휠: 확대/축소 · 오른쪽 버튼으로 끌기: 화면 이동 · 스페이스: 원본</div>
+        <div class="onehead"><b id="oneName">이 장</b><button class="linkbtn tiny" onclick="perClear()">이 장 처음으로</button></div>
+        <div class="grp"><div class="grp-h">손보기 도구</div><div class="tools" id="tools"><button data-t="view" class="on" title="보기: 끌면 화면 이동, 휠 확대 (V)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5V5a1 1 0 0 1 2 0v3M5.5 7.5V3.5a1 1 0 0 1 2 0V7M7.5 7V3a1 1 0 0 1 2 0v4M9.5 7.5V4.5a1 1 0 0 1 2 0V10a4.5 4.5 0 0 1-4.5 4.5h-.3A4 4 0 0 1 3.4 13L2 10.6a1 1 0 0 1 1.6-1.2l.9 1.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>보기</span><kbd>V</kbd></button><button data-t="pin" title="핀: 클릭해서 꽂고, 끌면 그 둘레가 고무판처럼 휘어요. 안 움직일 곳에도 꽂아 붙잡아요 (P)"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.2V15" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>핀</span><kbd>P</kbd></button><button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8h9M8 4.5L11.5 8 8 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 3v10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>밀기</span><kbd>B</kbd></button><button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1.5l1.3 3.2L12.5 6 9.3 7.3 8 10.5 6.7 7.3 3.5 6l3.2-1.3z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg><span>광택 지우개</span><kbd>E</kbd></button><button data-t="fix" title="배경 고정: 캐릭터랑 같이 휘면 안 되는 벽·창틀을 칠해요 (F)"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>배경 고정</span><kbd>F</kbd></button><button data-t="sh" id="shToolBtn" title="어깨 점: 파란 점을 끌어서 어깨 위치를 잡아요 (S)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 13c0-3 2.5-5 6-5s6 2 6 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="3.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="12.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="8" cy="4.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>어깨 점</span><kbd>S</kbd></button></div></div>
+        <div class="grp"><div class="grp-h">이 장만 더하기·빼기 <span class="tiny">모든 장 값 기준 ±</span></div><div class="grp-b"><div class="sl dl" data-d="head_amt"><div class="lb"><span>머리 작게</span><span class="v"></span></div><input type="range" min="-0.08" max="0.08" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="head_top"><div class="lb"><span>정수리 낮추기</span><span class="v"></span></div><input type="range" min="-0.3" max="0.3" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="neck_amt"><div class="lb"><span>목 굵게</span><span class="v"></span></div><input type="range" min="-0.2" max="0.2" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="widen_amt"><div class="lb"><span>어깨 넓히기</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_w"><div class="lb"><span>얼굴 너비</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_jaw"><div class="lb"><span>턱 너비</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_eye"><div class="lb"><span>눈 크기</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_mid"><div class="lb"><span>중안부 길이</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div></div></div>
+        <div class="grp"><div class="grp-h">이 장은 빼기</div><div class="grp-b"><div class="opt"><span>얼굴·몸 보정 빼기 (색감만)</span><input type="checkbox" class="sw" id="oneOff" onchange="setPer(d => d.off = this.checked)"></div><div class="opt"><span>어깨 넓히기만 빼기</span><input type="checkbox" class="sw" id="oneWidenOff" onchange="setPer(d => d.widen_off = this.checked)"></div><div class="opt" title="켜면 캐릭터만 움직이고 배경은 그대로 둬요"><span>캐릭터만 움직이기</span><input type="checkbox" class="sw" id="oneChar" checked onchange="setPer(d => d.char = this.checked)"></div></div></div>
+        <div class="grp"><div class="grp-h">이 장에 한 것</div><div class="grp-b"><div class="onesum" id="oneSum"></div><div style="display:flex;gap:6px;margin-top:8px"><button class="btn" onclick="perUndo()">되돌리기 ⌘Z</button></div></div></div>
+        <div class="note tiny" style="margin:4px 2px 0">이 장에서 바꾼 건 처리할 때 이 장에만 들어가고, 아래 목록에 빨간 점이 붙어요.</div>
       </div>
     </div>
     <div class="insp-foot">
@@ -808,7 +817,9 @@ function buildFx(){
     row.addEventListener('dblclick', () => { S.fx[k] = FXDEF[k]; syncFx(); requestPreview(); saveLast(); }); });
   syncFx();
 }
+const FXMAX = {head_amt:0.15, neck_amt:0.35, widen_amt:0.15, head_top:0.45};
 function syncFx(){
+  for (const [k, m] of Object.entries(FXMAX)) if (+S.fx[k] > m) S.fx[k] = m;
   $('#nose').checked = S.fx.nose; $('#showMask').checked = S.fx.show_mask;
   $('#diffBtn').classList.toggle('toggled', !!S.fx.show_mask); $('#head').checked = S.fx.head; $('#headFill').checked = S.fx.head_fill !== false;
   $('#headOpts').style.display = S.fx.head || !S.headOk ? '' : 'none';
@@ -833,7 +844,7 @@ function showNose(info){
 function showHead(info){
   if (!S.fx.head || !S.headOk) return;
   $('#headStatus').innerHTML = info === 'noface' ? '<span style="color:#d70015">이 이미지는 얼굴을 못 찾아서 머리를 안 줄여요.</span>'
-    : '셀카 앱 “얼굴 작게”처럼 머리카락까지 가운데로 부드럽게 오므려요. 자르고 붙이지 않아서 이음새가 없어요.';
+    : '턱은 제자리에 두고 머리(머리카락 포함)를 작게 해요. 목이 길어지지 않아요.';
 }
 function resetToPreset(){ S.params = presetParams(S.preset); syncSliders(); requestPreview(); saveLast(); }
 
@@ -1172,7 +1183,7 @@ class Live {
 const T = {tool:'view', per:{}, hist:[], live:null, drag:null, seq:0, saveT:null, edited:new Set(),
   push:{r:0.05, s:0.6}, erase:{r:0.012}, fix:{r:0.03}, sh:null, prevView:null};
 function perOf(){ return T.per || {}; }
-function perCount(d){ d = d || perOf(); return (d.pins || []).length + (d.push || []).length + (d.erase || []).length + (d.fix || []).length + (d.sh ? 1 : 0) + (d.off ? 1 : 0) + (d.widen_off ? 1 : 0); }
+function perCount(d){ d = d || perOf(); return (d.pins || []).length + (d.push || []).length + (d.erase || []).length + (d.fix || []).length + (d.sh ? 1 : 0) + (d.off ? 1 : 0) + (d.widen_off ? 1 : 0) + Object.keys(d.d || {}).length; }
 async function loadPer(){
   T.per = (S.cur && await api('per_get', S.cur.path)) || {}; T.hist = []; dropLive(true); renderOne(); drawMarks();
 }
@@ -1201,18 +1212,51 @@ function renderOne(){
   if ((d.erase || []).length) parts.push(`광택 지우개 ${d.erase.length}번`);
   if ((d.fix || []).length) parts.push(`고정 칠하기 ${d.fix.length}번`);
   if (d.sh) parts.push('어깨 점 직접 잡음');
-  $('#oneSum').textContent = parts.length ? parts.join(' · ') : '아직 없어요. 위 도구를 고르고 그림 위에서 바로 고쳐요.';
+  for (const [k, v] of Object.entries(d.d || {})) parts.push(DNAME[k] + ' ' + dfmt(k, v));
+  renderDeltas();
+  $('#oneSum').textContent = parts.length ? parts.join(' · ') : '아직 없어요.';
   $$('#tools button').forEach(b => b.classList.toggle('on', b.dataset.t === T.tool));
   $('#shToolBtn').style.display = S.fx.widen ? '' : 'none';
   $('#oneWidenOff').closest('.opt').style.display = S.fx.widen ? '' : 'none';
 }
 function setInsp(which){
   $$('#inspSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === which));
-  $('#inspBody').hidden = which !== 'all'; $('#oneBody').hidden = which !== 'one';
+  $('#inspBody').hidden = which !== 'all'; $('#oneBody').hidden = which !== 'one'; $('#tabRow').hidden = which !== 'all';
   if (which === 'all' && T.tool !== 'view') setTool('view');
   renderOne();
 }
 $$('#inspSeg button').forEach(b => b.onclick = () => setInsp(b.dataset.p));
+// ── 모든 장 탭 (프리셋·색감 / 얼굴·몸 / 저장)
+$$('#allTabs button').forEach(b => b.onclick = () => { $$('#allTabs button').forEach(x => x.classList.toggle('on', x === b)); $('#inspBody').dataset.g = b.dataset.g; $('#inspBody').scrollTop = 0; });
+// ── 이 장만 ± 슬라이더: 모든 장 값에 더하기/빼기
+const DSW = {head_amt:'head', head_top:'head', neck_amt:'neck', widen_amt:'widen', face_w:'faceshape', face_jaw:'faceshape', face_eye:'faceshape', face_mid:'faceshape'};
+const DLIM = {head_amt:[0,0.15], head_top:[0,0.45], neck_amt:[0,0.35], widen_amt:[0,0.15], face_w:[-0.15,0.1], face_jaw:[-0.15,0.2], face_eye:[-0.15,0.25], face_mid:[-0.2,0.15]};
+const DNAME = {head_amt:'머리 작게', head_top:'정수리 낮추기', neck_amt:'목 굵게', widen_amt:'어깨 넓히기', face_w:'얼굴 너비', face_jaw:'턱 너비', face_eye:'눈 크기', face_mid:'중안부'};
+function dfmt(k, v){ const n = Math.round(v * 100); return (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n) + '%'; }
+function dbase(k){ return S.fx[DSW[k]] ? (+S.fx[k] || 0) : 0; }
+function dsub(k, v){
+  const b = dbase(k), lim = DLIM[k], e = Math.min(lim[1], Math.max(lim[0], b + v)), p = x => Math.round(x * 100) + '%';
+  const base = S.fx[DSW[k]] ? p(b) : '꺼짐';
+  if (Math.abs(v) < 1e-6) return '모든 장 ' + base + ' 그대로';
+  return '모든 장 ' + base + ' → 이 장 ' + p(e);
+}
+function renderDeltas(){
+  const dd = perOf().d || {};
+  $$('#oneBody .sl.dl').forEach(row => {
+    const k = row.dataset.d, v = +(dd[k] || 0), inp = row.querySelector('input');
+    if (document.activeElement !== inp) inp.value = v;
+    row.querySelector('.v').textContent = dfmt(k, v); row.querySelector('.dlsub').textContent = dsub(k, v);
+    row.classList.toggle('chg', Math.abs(v) > 1e-6);
+    row.style.display = ((k === 'head_top' && !S.fx.head && !(dd.head_amt > 0)) || (DSW[k] === 'faceshape' && !S.fx.faceshape && !dd[k])) ? 'none' : '';
+  });
+}
+$$('#oneBody .sl.dl').forEach(row => {
+  const k = row.dataset.d, inp = row.querySelector('input');
+  inp.oninput = () => { const v = +inp.value; row.querySelector('.v').textContent = dfmt(k, v); row.querySelector('.dlsub').textContent = dsub(k, v); row.classList.toggle('chg', Math.abs(v) > 1e-6); };
+  inp.onchange = () => { const v = Math.abs(+inp.value) < 0.0026 ? 0 : +inp.value; setPer(d => { d.d = Object.assign({}, d.d || {}); if (v) d.d[k] = v; else delete d.d[k]; if (!Object.keys(d.d).length) delete d.d; }); };
+  inp.ondblclick = () => { inp.value = 0; inp.onchange(); };
+});
+
 function setTool(t){
   if (t === 'sh' && !S.fx.widen) t = 'view';
   const was = T.tool; T.tool = t;

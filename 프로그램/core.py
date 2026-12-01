@@ -413,8 +413,20 @@ class Engine:
             nm = os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src))
             im0 = im
             off = bool(pi.get('off'))
-            do_nose, do_head, do_face, do_neck = (False, False, False, False) if off else (do_nose_g, do_head_g, do_face_g, do_neck_g)
-            do_widen = False if (off or pi.get('widen_off')) else do_widen_g
+            # 이 장만 ± (모든 장 값에 더하기/빼기)
+            import touch as _tc
+            eo = _tc.eff_fx(opts, pi)
+            hA, hT, wA, nkA = float(eo.get('head_amt', h_amt)), float(eo.get('head_top', h_top)), float(eo.get('widen_amt', w_amt)), float(eo.get('neck_amt', nk_amt))
+            fsvA = [float(eo.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
+            if eo is not opts:
+                d_head = bool(eo.get('head')) and hA > 0 and head_available()
+                d_neck = bool(eo.get('neck')) and nkA > 0 and head_available()
+                d_widen = bool(eo.get('widen')) and wA > 0 and head_available()
+                d_face = bool(eo.get('faceshape')) and any(abs(x_) > 0.001 for x_ in fsvA)
+            else:
+                d_head, d_neck, d_widen, d_face = do_head_g, do_neck_g, do_widen_g, do_face_g
+            do_nose, do_head, do_face, do_neck = (False, False, False, False) if off else (do_nose_g, d_head, d_face, d_neck)
+            do_widen = False if (off or pi.get('widen_off')) else d_widen
             if do_nose or do_head or do_widen or prof or do_face or do_neck:
                 import face
                 L = face.landmarks(im.convert('RGB'))
@@ -440,6 +452,19 @@ class Engine:
                     if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
                     im = res
                     with lock: stats['recolored'] += 1
+            # 깨끗한 배경판: 캐릭터를 통째로 지운 배경을 그림마다 한 번 만들어, 모든 변형이 그 위에 캐릭터만 옮겨 올림
+            _plate_on = False
+            try:
+                import touch as _tc
+                if isinstance(L, np.ndarray) and head_available() and (do_head or do_widen or do_neck or _tc.has_ops(pi)):
+                    import head as _hd
+                    rgbp = np.asarray(im0.convert('RGB'), np.float32) / 255.0
+                    alp = al if al is not None else _hd.segment((rgbp * 255 + 0.5).astype(np.uint8))
+                    _pl, _ph = _hd.make_plate(rgbp, alp)
+                    _hd.set_plate(_pl, _ph)
+                    _plate_on = _pl is not None
+            except Exception as _ex:
+                _trace(f'배경판 만들기 실패 {nm}: {_ex}')
             if do_nose:
                 im, stt = nose_mod().apply_pil(im, n_amt, n_sens, L)
                 with lock:
@@ -449,16 +474,16 @@ class Engine:
             if do_face and isinstance(L, np.ndarray):
                 import faceshape
                 rgbf = np.asarray(im.convert('RGB'), np.float32) / 255.0
-                res = Image.fromarray((faceshape.apply(rgbf, L, *fsv) * 255 + 0.5).astype(np.uint8))
+                res = Image.fromarray((faceshape.apply(rgbf, L, *fsvA) * 255 + 0.5).astype(np.uint8))
                 if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
                 im = res
             if do_neck and isinstance(L, np.ndarray):
                 import head
-                im, _ = head.neck_pil(im, nk_amt, L, None)
+                im, _ = head.neck_pil(im, nkA, L, None)
                 al = None
             if do_head:
                 import head
-                im, stt = head.apply_pil(im, h_amt, L, al, fill=h_fill, top=h_top) if L is not None else (im, 'noface')
+                im, stt = head.apply_pil(im, hA, L, al, fill=h_fill, top=hT) if L is not None else (im, 'noface')
                 al = None   # 머리 모양이 바뀌었으니 다시 오려야 함
                 with lock:
                     if stt == 'done': stats['head_done'] += 1
@@ -466,7 +491,7 @@ class Engine:
                         stats['nose_noface'] += 1; stats['noface_files'].append(os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src)))
             if do_widen and L is not None:
                 import head
-                im, stt = head.widen_pil(im, w_amt, L, al, sh_fix=pi.get('sh'))
+                im, stt = head.widen_pil(im, wA, L, al, sh_fix=pi.get('sh'))
                 al = None
                 if stt == 'done' or stt.startswith('warn:'):
                     with lock: stats['widen_done'] += 1
@@ -479,6 +504,9 @@ class Engine:
                 res = Image.fromarray((touch.apply(rgbt, pi, al, L if isinstance(L, np.ndarray) else None) * 255 + 0.5).astype(np.uint8))
                 if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
                 im = res
+            if _plate_on:
+                import head as _hd
+                _hd.set_plate(None)
             if do_bg:
                 # 배경 흐림(인물 모드): 지금 그림에서 인물을 오려서 배경만 흐리게
                 import head as _hd, depth

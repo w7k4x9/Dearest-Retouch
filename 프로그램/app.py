@@ -112,7 +112,11 @@ class Api:
     def per_set(self, path, data):
         """이 장 손보기 내용 저장 (처리할 때 그 장에만 들어감). 비어 있으면 지움"""
         d = self._settings.setdefault('per', {})
-        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh')):
+        if data and 'd' in data:
+            data = dict(data); data['d'] = {k: float(v) for k, v in (data.get('d') or {}).items() if abs(float(v or 0)) > 1e-6}
+            if not data['d']:
+                data.pop('d')
+        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh', 'd')):
             d[path] = data
         else:
             d.pop(path, None)
@@ -474,8 +478,27 @@ class Api:
                                          L=(c['L'] * r_ if isinstance(c.get('L'), np.ndarray) else c.get('L')),
                                          alpha=(_cvr.resize(c['alpha'], (fw, fh_), interpolation=_cvr.INTER_AREA) if c.get('alpha') is not None else None))
                     c = c['fast']
-                _hmod.set_mode('fast' if fast else 'preview', c.get('alpha'))
                 per = fx.get('per') or {}
+                import touch as _tc0
+                fx = _tc0.eff_fx(fx, per)        # 이 장만 ± 를 모든 장 값에 더함
+                # 깨끗한 배경판: 그림마다 한 번(정밀 크기로) 만들고, 빠른 미리보기는 줄여서 같이 씀 → 미리보기 = 저장 결과
+                moves = any(fx.get(k) for k in ('head', 'widen', 'neck')) or bool(per)
+                if moves and c_full.get('alpha') is not None and 'plate' not in c_full:
+                    _hmod.set_mode(None)
+                    _hmod._mode.plate_quick = True      # 미리보기용은 한 번에(빠르게), 실제 저장은 조각내 선명하게
+                    try:
+                        c_full['plate'] = _hmod.make_plate(c_full['rgb'], c_full['alpha'])
+                    finally:
+                        _hmod._mode.plate_quick = False
+                pl, ph = c_full.get('plate') or (None, None)
+                if pl is not None and fast:
+                    if 'plate' not in c:
+                        H1, W1 = c['rgb'].shape[:2]
+                        c['plate'] = (_cvr.resize(pl, (W1, H1), interpolation=_cvr.INTER_AREA),
+                                      _cvr.resize(ph.astype(np.uint8), (W1, H1), interpolation=_cvr.INTER_NEAREST) > 0)
+                    pl, ph = c['plate']
+                _hmod.set_mode('fast' if fast else 'preview', c.get('alpha'))
+                _hmod.set_plate(pl if moves else None, ph if moves else None)
                 if per.get('off'):          # 이 장은 얼굴·몸 보정 빼기
                     fx = dict(fx, nose=False, faceshape=False, neck=False, head=False, widen=False)
                 if per.get('widen_off'):
@@ -565,6 +588,7 @@ class Api:
 
                 finally:
                     _hmod.set_mode(None)
+                    _hmod.set_plate(None)
                     c = c_full
                 if gen != self._pgen and not fast:
                     return dict(stale=True)

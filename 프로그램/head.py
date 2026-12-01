@@ -19,6 +19,38 @@ def set_mode(mode, alpha=None):
     _mode.alpha = alpha
 
 
+def set_plate(plate=None, hole=None):
+    """그림마다 한 번 만든 '깨끗한 배경판'(캐릭터를 통째로 지우고 메운 배경)을 등록.
+    등록돼 있으면 모든 변형(머리·목·어깨·핀·밀기)이 이 배경판 위에 캐릭터 층만 옮겨 올려요."""
+    _mode.plate = plate
+    _mode.plate_hole = hole
+
+
+def make_plate(rgb, alpha, fast=False):
+    """캐릭터(머리카락 옅은 끝까지)를 넉넉하게 통째로 지우고 배경만 보고 메운 배경판.
+    움직인 근처만 조금씩 메우면 남은 머리카락을 보고 AI 가 머리를 이어 그려서 '유령 머리'가 생겨요."""
+    h, w = alpha.shape[:2]
+    m = clean_matte(alpha)
+    r = max(4, int(round(0.012 * max(h, w))))
+    base = ((alpha > 0.03) | (m > 0.02)).astype(np.uint8)
+    hole = cv2.dilate(base, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
+    if hole.mean() > 0.92:
+        return None, None                      # 인물이 화면을 꽉 채움: 배경판을 만들 재료가 없음
+    if fast:
+        plate = _pushpull(rgb, hole)
+    else:
+        # 한 번에 메우기: 그림 전체 맥락을 봐서 벽·창틀이 자연스럽게 이어짐 (조각내 메우기는 큰 구멍에서 회색 얼룩이 생겼음)
+        plate = inpaint(rgb, hole)
+    return plate.astype(np.float32), hole
+
+
+def _plate_for(rgb):
+    P = getattr(_mode, 'plate', None)
+    if P is None or P.shape[:2] != rgb.shape[:2]:
+        return None, None
+    return P, _mode.plate_hole
+
+
 def _fast():
     return getattr(_mode, 'v', None) == 'fast'
 
@@ -469,7 +501,13 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
     old_c = cv2.dilate((m > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
     gap = old_c & (wa < (0.97 if tiled else 0.5)) & moved_zone
     gap = cv2.morphologyEx(gap.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0   # 테두리 1px 잡티 무시
-    if gap.sum() > 40:
+    P, P_hole = _plate_for(rgb)
+    if P is not None:
+        # 깨끗한 배경판 위에 올리기: 원래 캐릭터 자리(옅은 끝 포함)는 배경판, 그 밖은 원본 배경
+        hs = cv2.GaussianBlur(P_hole.astype(np.float32), (0, 0), 1.5)[..., None]
+        plate = rgb * (1 - hs) + P * hs
+        gap = gap | (P_hole & moved_zone & (wa < 0.5))
+    elif gap.sum() > 40:
         r = max(4, int(fh * 0.04))
         ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
         hole = cv2.dilate(gap.astype(np.uint8), ker) > 0
@@ -543,6 +581,7 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
     목에 이어진 그 캐릭터 몸만 넓혀요. 넓어지며 드러난 틈만 AI 로 메워요."""
     if L is None or amount <= 0.001:
         return rgb, None
+    amount = min(float(amount), MAX_WIDEN)
     import shoulder
     h, w = rgb.shape[:2]
     if alpha is None:
@@ -705,6 +744,10 @@ FACE_OVAL_IDX = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397,
                  148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 
 
+ANCHOR_V = 0.3
+MAX_HEAD, MAX_NECK, MAX_WIDEN = 0.15, 0.35, 0.15   # 슬라이더 안전 범위 (예전 프리셋 값도 여기서 잘림)
+
+
 def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     """셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
     잘라내고 붙이는 게 아니라 픽셀을 밀어 넣는 방식이라 이음새·빈자리 메우기가 없어요.
@@ -712,6 +755,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     rgb float32 0..1, amount 0..0.3. 반환 (결과, 정보 dict)"""
     if L is None or amount <= 0.001:
         return rgb, None
+    amount = min(float(amount), MAX_HEAD)   # 이 이상은 어떤 그림에서도 비율이 무너져요
     h, w = rgb.shape[:2]
     chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
     fh = float(np.linalg.norm(top - chin))
@@ -756,7 +800,8 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     # 오므리는 중심 = 얼굴 가운데(코 근처). 얼굴이 제자리에서 작아지고, 머리카락은 그만큼 얼굴 쪽으로 따라와요.
     fc = L[FACE_OVAL_IDX].astype(np.float32).mean(0)
     cu = float((fc - chin) @ rt); cv = float((fc - chin) @ up)
-    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh))
+    # 세로 중심은 턱 가까이: 머리가 목 위에 앉은 채로 작아져요. (얼굴 가운데로 오므리면 턱이 올라가서 목이 길어 보였음)
+    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh)) * ANCHOR_V
     # 머리(머리카락 포함) 끝까지의 거리 → 타원 크기. 턱까지는 꼭 들어가게.
     a = float(np.clip(max(cu - u0, u1 - cu), 0.55 * fh, 1.3 * fh))
     b_up = float(np.clip(v1 - cv, 0.6 * fh, 1.3 * fh))
@@ -787,16 +832,34 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
     su, sv = du * g, dv * g
     # 머리카락이 화면 위 테두리에 닿아 잘린 컷은 정수리를 누르지 않아요 (누르면 잘린 머리 끝이 일자로 드러남)
-    cut_top = crown > 0.001 and alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 0.02 * fh)
+    # 머리카락이 위 테두리에 닿아 잘린 컷인지 (정수리 누르기와 상관없이 판단)
+    cut_top = alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 0.02 * fh)
     if cut_top:
-        # 머리카락이 위 테두리에서 잘린 컷: 위로는 못 누르니(잘린 끝이 일자로 드러남) 이마선 위 머리의 '옆 부피'를 안쪽으로 모아요
-        tp = float(np.clip(crown, 0, 0.45))
-        d0 = (fh - cv) * k
-        ramp = _ss((dv - d0 + 0.1 * fh) / (0.35 * fh))
-        te = min(tp * 0.6, 0.18)
-        # 머리 폭 안은 가운데로 비례해서 모으고, 그 바깥은 같은 만큼 평행이동(늘어나거나 접히지 않게), 멀리 가면 서서히 0
-        far = 1 - _ss((np.abs(du) - a) / (1.5 * fh))
-        su = su + te * np.clip(du, -a, a) * far * ramp
+        # 위가 잘린 컷: 머리가 작아진 만큼 이마선~그림 위 끝 사이를 머리카락으로 채워야 해요.
+        # 예전엔 위 끝 근처 좁은 띠에서 몰아서 늘여 머리카락이 위로 쭉 뽑혀 보였어요 → 이마선부터 위 끝까지 고르게 나눠 늘여요.
+        # 정수리 낮추기를 올리면 이마선 바로 위 머리는 더 눌러 담고(덜 솟아 보임) 위쪽에서 조금 더 늘여요. 옆은 조이지 않아요.
+        ux, uy = float(up[0]), float(up[1])
+        cand = []
+        for comp, lim_lo, lim_hi, base in ((ux, 0, w - 1, xx), (uy, 0, h - 1, yy)):
+            if abs(comp) > 1e-6:
+                for lim in (lim_lo, lim_hi):
+                    tt = (lim - base) / comp
+                    cand.append(np.where(tt > 0, tt, np.inf))
+        to_edge = np.minimum.reduce(cand) if cand else np.full((h, w), np.inf, np.float32)
+        fin = np.isfinite(to_edge)
+        to_edge = np.where(fin, to_edge, 0)
+        d0 = (0.75 * fh - cv) * k                          # 결과 그림에서 이마선 조금 아래부터 (이마 위 머리 시작)
+        E = dv + to_edge                                    # 이 세로줄에서 그림 위 끝 (가운데 기준)
+        x = np.clip((dv - d0) / np.maximum(E - d0, 1.0), 0, 1)
+        cc = float(np.clip(crown, 0, 0.45)) * 1.6           # 0..0.72 (1 미만이라 접히지 않음)
+        fx_ = x + cc * x * (1 - x)
+        s0 = d0 / k
+        sv_cut = s0 + (E - s0) * fx_
+        su_cut = du * (g * (1 - x) + x)                     # 위 끝으로 갈수록 가로도 원래대로
+        wH = (1 - _ss((np.abs(du) - a) / (0.6 * fh))) * fin
+        on = (dv > d0) * wH
+        sv = sv * (1 - on) + sv_cut * on
+        su = su * (1 - on) + su_cut * on
     elif crown > 0.001:
         # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
         tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
@@ -831,7 +894,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
             px = xx + (px - xx) * gate
             py = yy + (py - yy) * gate
         out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
-        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True, crown=('side' if cut_top else 'down') if crown > 0.001 else None)
+        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True, crown=('cut' if cut_top else 'down') if crown > 0.001 else None)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
@@ -940,6 +1003,7 @@ def neck(rgb, L, amount, alpha=None):
     인물만 옮기고 배경은 그대로(넓어지는 쪽이라 빈 곳이 안 생겨서 AI 메우기도 거의 안 해요)."""
     if L is None or amount <= 0.001:
         return rgb
+    amount = min(float(amount), MAX_NECK)
     h, w = rgb.shape[:2]
     if alpha is None:
         alpha = segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
