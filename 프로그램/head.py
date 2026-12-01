@@ -11,6 +11,16 @@ SEG_MODEL = os.path.join(HERE, 'models', 'anime_seg.onnx')
 LAMA_MODEL = os.path.join(HERE, 'models', 'lama.onnx')
 _sess = {}
 _lock = threading.Lock()
+_mode = threading.local()   # 미리보기 모드: 'fast'(빠른 메우기·오려내기 재사용) / 'preview'(조각 나누기 없이) / None(실제 저장)
+
+
+def set_mode(mode, alpha=None):
+    _mode.v = mode
+    _mode.alpha = alpha
+
+
+def _fast():
+    return getattr(_mode, 'v', None) == 'fast'
 
 
 def available():
@@ -68,6 +78,9 @@ def _run(path, feeds):
 def segment(rgb_u8, size=1024):
     """캐릭터 알파 (H,W) float 0..1"""
     h, w = rgb_u8.shape[:2]
+    a0 = getattr(_mode, 'alpha', None)
+    if _fast() and a0 is not None and a0.shape == (h, w):
+        return a0                      # 빠른 미리보기: 처음에 오린 것 재사용
     r = size / max(h, w); nh, nw = int(h * r), int(w * r)
     img = np.zeros((size, size, 3), np.float32)
     ph, pw = (size - nh) // 2, (size - nw) // 2
@@ -81,6 +94,11 @@ def inpaint(rgb, mask):
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
         return rgb
+    if _fast():                        # 빠른 미리보기: AI 대신 주변 색으로 메움
+        u8 = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)
+        f = cv2.inpaint(u8, mask.astype(np.uint8), 5, cv2.INPAINT_TELEA).astype(np.float32) / 255
+        res = rgb.copy(); res[mask] = f[mask]
+        return res
     h, w = mask.shape
     x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
     side = int(max(x1 - x0, y1 - y0) * 1.6) + 32
@@ -404,7 +422,7 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
         if _CLEAN_PLATE:
             # 움직인 근처의 캐릭터 자리를 통째로 지운 '빈 배경'을 만들고 그 위에 옮긴 캐릭터를 올림 → 머리카락이 번지지 않음
             hole = hole | ((cv2.dilate(old_c.astype(np.uint8), ker) > 0) & moved_zone)
-        if tiled and _FILL_WIN:
+        if tiled and _FILL_WIN and getattr(_mode, 'v', None) is None:   # 조각내 선명하게 메우기는 실제 저장 때만
             plate = inpaint_tiled(rgb, hole, win=_FILL_WIN)
         else:
             plate = inpaint(rgb, hole)

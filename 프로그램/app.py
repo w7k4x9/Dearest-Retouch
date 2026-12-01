@@ -412,8 +412,15 @@ class Api:
         ok = core.nose_available()
         return dict(ok=ok, why=None if ok else core._NOSE_ERR)
 
-    def preview(self, path, params, maxw=1600, want_before=False, fx=None):
-        """fx: {nose, nose_amt, nose_sens, show_mask}"""
+    def preview(self, path, params, maxw=1600, want_before=False, fx=None, quality='full'):
+        """fx: {nose, nose_amt, nose_sens, show_mask}
+        quality: 'fast' = 작은 크기 + AI 메우기 대신 빠른 메우기 (슬라이더 움직이는 동안 바로 보이게)
+                 'full' = 실제 결과와 같은 방식 (손을 멈추면 이어서 다시 그림)
+        얼굴·몸·배경 결과는 설정이 같으면 기억해 둬서, 색감 슬라이더만 바꿀 땐 다시 계산하지 않아요."""
+        import head as _hmod, cv2 as _cvr
+        if any((fx or {}).get(k) for k in ('nose', 'head', 'widen', 'neck', 'faceshape', 'bg')):
+            self._pgen = getattr(self, '_pgen', 0) + 1     # 새 요청이 오면 진행 중이던 정밀 미리보기는 버림
+        gen = getattr(self, '_pgen', 0)
         try:
             with self._lock:
                 if path not in self._prev:
@@ -424,82 +431,118 @@ class Api:
                     self._prev = {k: v for k, v in list(self._prev.items())[-6:]}
                     self._prev[path] = dict(rgb=np.asarray(im, np.float32) / 255.0, before=_b64jpg(im), size=(W, H), im=im)
                 c = self._prev[path]
-            rgb = c['rgb']
             fx = fx or {}
-            nose_info, mask, color_mask, who = None, None, None, None
-            colors = fx.get('colors') or {}
-            if colors and core.nose_available():
-                import recolor, face
-                who = recolor.character_of(path, list(colors))
-                prof = colors.get(who) if who else None
-                has_cloth = any(c.get('on', True) for c in (prof or {}).get('clothes') or [])
-                if prof and ((prof.get('hair') or {}).get('on') or (prof.get('eyes') or {}).get('on') or has_cloth):
+            geo_on = any(fx.get(k) for k in ('nose', 'head', 'widen', 'neck', 'faceshape', 'bg')) or bool(fx.get('colors'))
+            fast = quality == 'fast' and geo_on
+            gkey = json.dumps({k: v for k, v in fx.items() if k != 'show_mask'}, sort_keys=True, ensure_ascii=False, default=str) + ('|fast' if fast else '|full')
+            c_full = c
+            hit = c.setdefault('geo', {}).get(gkey)
+            if hit is not None:
+                rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn = hit
+            else:
+                if fast or geo_on:
+                    # 오려내기·얼굴 찾기는 그림마다 한 번만
                     if 'L' not in c:
+                        import face
                         c['L'] = face.landmarks(c['im'])
-                    if c['L'] is not None:
-                        al = None
-                        if ((prof.get('hair') or {}).get('on') or has_cloth) and core.head_available():
-                            import head
+                    if 'alpha' not in c and core.head_available() and any(fx.get(k) for k in ('head', 'widen', 'neck', 'bg')):
+                        c['alpha'] = _hmod.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
+                if fast:
+                    if 'fast' not in c or (c['fast'].get('alpha') is None and c.get('alpha') is not None):
+                        H0, W0 = c['rgb'].shape[:2]
+                        fw = min(W0, 760); fh_ = max(1, round(H0 * fw / W0)); r_ = fw / W0
+                        im_s = c['im'].resize((fw, fh_), Image.BILINEAR)
+                        c['fast'] = dict(rgb=np.asarray(im_s, np.float32) / 255.0, im=im_s, size=c['size'],
+                                         L=(c['L'] * r_ if isinstance(c.get('L'), np.ndarray) else c.get('L')),
+                                         alpha=(_cvr.resize(c['alpha'], (fw, fh_), interpolation=_cvr.INTER_AREA) if c.get('alpha') is not None else None))
+                    c = c['fast']
+                _hmod.set_mode('fast' if fast else 'preview', c.get('alpha'))
+                try:
+                    rgb = c['rgb']
+                    nose_info, mask, color_mask, who = None, None, None, None
+                    colors = fx.get('colors') or {}
+                    if colors and core.nose_available():
+                        import recolor, face
+                        who = recolor.character_of(path, list(colors))
+                        prof = colors.get(who) if who else None
+                        has_cloth = any(c.get('on', True) for c in (prof or {}).get('clothes') or [])
+                        if prof and ((prof.get('hair') or {}).get('on') or (prof.get('eyes') or {}).get('on') or has_cloth):
+                            if 'L' not in c:
+                                c['L'] = face.landmarks(c['im'])
+                            if c['L'] is not None:
+                                al = None
+                                if ((prof.get('hair') or {}).get('on') or has_cloth) and core.head_available():
+                                    import head
+                                    if 'alpha' not in c:
+                                        c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
+                                    al = c['alpha']
+                                elif (prof.get('hair') or {}).get('on'):
+                                    prof = dict(prof, hair=dict(prof['hair'], on=False))
+                                rgb, ms = recolor.apply_profile(rgb, c['L'], prof, al)
+                                if ms:
+                                    color_mask = np.max(np.stack([(m > 0.5).astype(np.float32) for m in ms.values()]), 0)
+                    if fx.get('nose') and core.nose_available():
+                        import nose, face
+                        if 'L' not in c:
+                            c['L'] = face.landmarks(c['im'])
+                        if c['L'] is None:
+                            nose_info = 'noface'
+                        else:
+                            rgb, mask, n = nose.remove_shine(rgb, c['L'], float(fx.get('nose_amt', 1)), float(fx.get('nose_sens', 1)))
+                            nose_info = f'fixed:{n}' if mask is not None else 'none'
+                    head_info = None
+                    shoulders = None
+                    widen_warn = None
+                    fsv = [float(fx.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
+                    if fx.get('faceshape') and any(abs(x_) > 0.001 for x_ in fsv):
+                        import face, faceshape
+                        if 'L' not in c:
+                            c['L'] = face.landmarks(c['im'])
+                        if c['L'] is not None:
+                            rgb = faceshape.apply(rgb, c['L'], *fsv)
+                    if fx.get('neck') and float(fx.get('neck_amt', 0)) > 0 and core.head_available():
+                        import face, head
+                        if 'L' not in c:
+                            c['L'] = face.landmarks(c['im'])
+                        if c['L'] is not None:
+                            rgb = head.neck(rgb, c['L'], float(fx['neck_amt']), alpha=None)
+                    if fx.get('head') and float(fx.get('head_amt', 0)) > 0 and core.head_available():
+                        import head, face
+                        if 'L' not in c:
+                            c['L'] = face.landmarks(c['im'])
+                        if c['L'] is None:
+                            head_info = 'noface'
+                        else:
                             if 'alpha' not in c:
                                 c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
-                            al = c['alpha']
-                        elif (prof.get('hair') or {}).get('on'):
-                            prof = dict(prof, hair=dict(prof['hair'], on=False))
-                        rgb, ms = recolor.apply_profile(rgb, c['L'], prof, al)
-                        if ms:
-                            color_mask = np.max(np.stack([(m > 0.5).astype(np.float32) for m in ms.values()]), 0)
-            if fx.get('nose') and core.nose_available():
-                import nose, face
-                if 'L' not in c:
-                    c['L'] = face.landmarks(c['im'])
-                if c['L'] is None:
-                    nose_info = 'noface'
-                else:
-                    rgb, mask, n = nose.remove_shine(rgb, c['L'], float(fx.get('nose_amt', 1)), float(fx.get('nose_sens', 1)))
-                    nose_info = f'fixed:{n}' if mask is not None else 'none'
-            head_info = None
-            shoulders = None
-            widen_warn = None
-            fsv = [float(fx.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
-            if fx.get('faceshape') and any(abs(x_) > 0.001 for x_ in fsv):
-                import face, faceshape
-                if 'L' not in c:
-                    c['L'] = face.landmarks(c['im'])
-                if c['L'] is not None:
-                    rgb = faceshape.apply(rgb, c['L'], *fsv)
-            if fx.get('neck') and float(fx.get('neck_amt', 0)) > 0 and core.head_available():
-                import face, head
-                if 'L' not in c:
-                    c['L'] = face.landmarks(c['im'])
-                if c['L'] is not None:
-                    rgb = head.neck(rgb, c['L'], float(fx['neck_amt']), alpha=None)
-            if fx.get('head') and float(fx.get('head_amt', 0)) > 0 and core.head_available():
-                import head, face
-                if 'L' not in c:
-                    c['L'] = face.landmarks(c['im'])
-                if c['L'] is None:
-                    head_info = 'noface'
-                else:
-                    if 'alpha' not in c:
-                        c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
-                    rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'], fill=fx.get('head_fill', True) is not False, crown=float(fx.get('head_top', 0.15)))
-                    head_info = 'done'
-            if fx.get('widen') and float(fx.get('widen_amt', 0)) > 0 and core.head_available():
-                import head, face
-                if 'L' not in c:
-                    c['L'] = face.landmarks(c['im'])
-                if c['L'] is not None:
-                    al = c.get('alpha') if not head_info == 'done' else None
-                    rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
-                    shoulders = (winfo or {}).get('shoulders')
-                    widen_warn = (winfo or {}).get('warn')
-            if fx.get('bg') and core.head_available() and (float(fx.get('bg_blur', 0)) > 0 or float(fx.get('bg_desat', 0)) > 0):
-                # 배경 흐림(인물 모드): 머리·어깨를 바꿨으면 바뀐 그림에서 다시 오려냄
-                import head, depth
-                al_bg = c.get('alpha') if (head_info != 'done' and not fx.get('widen')) else None
-                if al_bg is None:
-                    al_bg = head.segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
-                rgb = depth.apply(rgb, al_bg, float(fx.get('bg_blur', 0.5)), float(fx.get('bg_desat', 0.25)))
+                            rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'], fill=fx.get('head_fill', True) is not False, crown=float(fx.get('head_top', 0.15)))
+                            head_info = 'done'
+                    if fx.get('widen') and float(fx.get('widen_amt', 0)) > 0 and core.head_available():
+                        import head, face
+                        if 'L' not in c:
+                            c['L'] = face.landmarks(c['im'])
+                        if c['L'] is not None:
+                            al = c.get('alpha') if not head_info == 'done' else None
+                            rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
+                            shoulders = (winfo or {}).get('shoulders')
+                            widen_warn = (winfo or {}).get('warn')
+                    if fx.get('bg') and core.head_available() and (float(fx.get('bg_blur', 0)) > 0 or float(fx.get('bg_desat', 0)) > 0):
+                        # 배경 흐림(인물 모드): 머리·어깨를 바꿨으면 바뀐 그림에서 다시 오려냄
+                        import head, depth
+                        al_bg = c.get('alpha') if (head_info != 'done' and not fx.get('widen')) else None
+                        if al_bg is None:
+                            al_bg = head.segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+                        rgb = depth.apply(rgb, al_bg, float(fx.get('bg_blur', 0.5)), float(fx.get('bg_desat', 0.25)))
+
+                finally:
+                    _hmod.set_mode(None)
+                    c = c_full
+                if gen != self._pgen and not fast:
+                    return dict(stale=True)
+                g = c['geo']
+                while len(g) >= 6:
+                    g.pop(next(iter(g)))
+                g[gkey] = (rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn)
             p = core.clean_params(params)
             out = rgb if core.is_identity(p) else core.grade(rgb, p)
             nose_only = mask
@@ -507,7 +550,8 @@ class Api:
             if fx.get('show_mask'):
                 # 색감 보정만 한 원본과 비교해서 그 외 기능(머리·어깨·색 바꾸기·코)으로 달라진 곳을 덩어리로 묶음
                 import cv2 as _cv
-                base = c['rgb'] if core.is_identity(p) else core.grade(c['rgb'], p)
+                rgb0 = c['fast']['rgb'] if fast else c['rgb']
+                base = rgb0 if core.is_identity(p) else core.grade(rgb0, p)
                 diff = (np.abs(out - base).max(-1) > 0.08).astype(np.uint8)
                 k = max(9, int(out.shape[1] * 0.025)) | 1
                 diff = _cv.morphologyEx(diff, _cv.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -555,7 +599,7 @@ class Api:
                     _cv.circle(o8, q_, t_ * 3, (10, 132, 255), -1, _cv.LINE_AA)
                 out = o8.astype(np.float32) / 255
             after = _b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)))
-            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn)
+            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast)
         except Exception as e:
             _log_error('미리보기', e)
             return dict(error=str(e))

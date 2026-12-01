@@ -169,7 +169,26 @@ def check(sh, L, shape):
     return None
 
 
+_find_cache = {}
+
+
 def find(rgb, L, alpha):
+    import numpy as _np
+    try:
+        key = (rgb.shape, _np.round(_np.asarray(L)[[1, 10, 152]], 1).tobytes(), hash(_np.ascontiguousarray(rgb[::7, ::7]).tobytes()))   # 같은 그림일 때만
+    except Exception:
+        key = None
+    if key is not None and key in _find_cache:
+        return _find_cache[key]
+    r = _find_uncached(rgb, L, alpha)
+    if key is not None:
+        if len(_find_cache) > 8:
+            _find_cache.clear()
+        _find_cache[key] = r
+    return r
+
+
+def _find_uncached(rgb, L, alpha):
     """rgb float 0..1, L 얼굴 랜드마크, alpha 캐릭터 분할(0..1)."""
     if L is None or alpha is None:
         return None

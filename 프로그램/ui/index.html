@@ -108,6 +108,8 @@ svg{display:block}
 .side2 .pic img{max-width:100%;max-height:calc(100vh - 52px - 96px - 36px);object-fit:contain}
 .spin{position:absolute;right:16px;bottom:12px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:sp .7s linear infinite;opacity:0;transition:opacity .2s}
 .spin.on{opacity:1}
+.qtag{position:absolute;right:40px;bottom:10px;font-size:11.5px;color:#fff;background:rgba(0,0,0,.45);padding:2px 8px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
+.qtag.on{opacity:1}
 .errbar{position:absolute;left:16px;right:16px;bottom:12px;background:#ff3b30;color:#fff;border-radius:8px;padding:7px 12px;font-size:12px;display:none;user-select:text}
 .errbar.on{display:block}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -294,7 +296,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
       <div class="view" id="view" style="display:none"></div>
       <div class="cropwrap" id="cropView" style="display:none"></div>
       <div class="namelist" id="nameList"></div>
-      <div class="spin" id="spin"></div>
+      <div class="spin" id="spin"></div><div class="qtag" id="qtag"></div>
       <div class="errbar" id="errbar"></div>
     </div>
     <div class="strip" id="strip"></div>
@@ -822,17 +824,36 @@ function selectFile(i){
 
 // ------------------------------------------------------------ 미리보기
 let busy = false, dirty = false, needBefore = false;
-function requestPreview(withBefore){ if (withBefore) needBefore = true; dirty = true; pump(); }
+// 미리보기 두 단계: ① 빠른 미리보기(작게·빠른 메우기, 1~2초)를 바로 보여주고
+// ② 손을 멈추면 실제 결과와 같은 방식으로 다시 그려서 바꿔 끼움. 그 사이 또 바꾸면 ②는 버림.
+let pgen = 0, fullT = null;
+function requestPreview(withBefore){ if (withBefore) needBefore = true; dirty = true; pgen++; clearTimeout(fullT); pump(); }
+function setQ(t){ $('#qtag').textContent = t || ''; $('#qtag').classList.toggle('on', !!t); }
+function fxArg(){ return Object.assign({}, S.fx, {show_mask: S.fx.show_mask && !S.holdOrig, colors: S.colors}); }
+function showPreview(r, path){
+  $('#errbar').classList.toggle('on', !!r.error);
+  if (r.error) $('#errbar').textContent = '미리보기에서 오류가 났어요 (프로그램\\오류.log 에 기록): ' + r.error;
+  if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h]; drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
+}
 async function pump(){
   if (busy || !dirty || !S.cur) return;
   busy = true; dirty = false; $('#spin').classList.add('on');
   const path = S.cur.path, wb = needBefore || !S.before; needBefore = false;
-  const r = await api('preview', path, S.params, 1600, wb, Object.assign({}, S.fx, {show_mask: S.fx.show_mask && !S.holdOrig, colors: S.colors}));
+  const params = Object.assign({}, S.params), fx = fxArg(), my = pgen;
+  const r = await api('preview', path, params, 1600, wb, fx, 'fast');
   busy = false;
-  $('#errbar').classList.toggle('on', !!r.error);
-  if (r.error) $('#errbar').textContent = '미리보기에서 오류가 났어요 (프로그램\\오류.log 에 기록): ' + r.error;
-  if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h]; drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
-  if (dirty) pump(); else $('#spin').classList.remove('on');
+  if (!r.stale) showPreview(r, path);
+  if (dirty) return pump();
+  if (r.fast && !r.error){
+    setQ('빠른 미리보기 · 정밀하게 다시 그리는 중…');
+    fullT = setTimeout(() => refine(my, path, params, fx), 500);
+  } else { setQ(''); $('#spin').classList.remove('on'); }
+}
+async function refine(my, path, params, fx){
+  if (my !== pgen || busy || dirty) return;
+  const r = await api('preview', path, params, 1600, false, fx, 'full');
+  if (my !== pgen || r.stale) return;          // 그 사이 또 바꿨으면 버림
+  showPreview(r, path); setQ(''); $('#spin').classList.remove('on');
 }
 function drawView(){
   const v = $('#view'), B = S.before, A = S.after; if (!A) return;
