@@ -15,6 +15,7 @@ _NOA = dict(hair=dict(on=True, color='#673b30', strength=1.0, mode='pick', src_h
             eyes=dict(on=True, color='#8fc4ca', strength=1.0))
 _SHEP = dict(hair=dict(on=False, color='#2b2b33', strength=1.0, mode='all', src_hue=None, src_tol=30.0),
              eyes=dict(on=True, color='#4884cf', strength=1.0))
+PREV_W = 1600     # 미리보기 그림 가로 크기 (원본이 더 크면 이 크기로 줄여서 계산)
 FOLDER_FX_KEYS = ('nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt', 'bg', 'bg_blur', 'bg_desat', 'faceshape', 'face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid', 'neck', 'neck_amt')
 DEFAULT_COLORS = {'노아': _NOA, '노이': _NOA, '셰퍼드': _SHEP, '하운드': _SHEP}
 
@@ -111,7 +112,7 @@ class Api:
     def per_set(self, path, data):
         """이 장 손보기 내용 저장 (처리할 때 그 장에만 들어감). 비어 있으면 지움"""
         d = self._settings.setdefault('per', {})
-        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'off', 'widen_off', 'sh')):
+        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh')):
             d[path] = data
         else:
             d.pop(path, None)
@@ -440,10 +441,11 @@ class Api:
         try:
             with self._lock:
                 if path not in self._prev:
+                    # 항상 같은 크기로 기억 (예전엔 프리셋 썸네일(360px)이 먼저 불리면 미리보기 전체가 360px로 뭉개졌음)
                     im = Image.open(path).convert('RGB')
                     W, H = im.size
-                    if W > maxw:
-                        im = im.resize((maxw, round(H * maxw / W)), Image.LANCZOS)
+                    if W > PREV_W:
+                        im = im.resize((PREV_W, round(H * PREV_W / W)), Image.LANCZOS)
                     self._prev = {k: v for k, v in list(self._prev.items())[-6:]}
                     self._prev[path] = dict(rgb=np.asarray(im, np.float32) / 255.0, before=_b64jpg(im), size=(W, H), im=im)
                 c = self._prev[path]
@@ -551,7 +553,7 @@ class Api:
                     if touch.has_ops(per):
                         # 이 장 손보기(핀·밀기·광택 지우개)는 얼굴·몸 보정 다음에
                         al_t = c.get('alpha') if (head_info != 'done' and not fx.get('widen')) else None
-                        rgb = touch.apply(rgb, per, al_t)
+                        rgb = touch.apply(rgb, per, al_t, c.get('L') if isinstance(c.get('L'), np.ndarray) else None)
                         head_info = head_info or 'touched'
                     if fx.get('bg') and core.head_available() and (float(fx.get('bg_blur', 0)) > 0 or float(fx.get('bg_desat', 0)) > 0):
                         # 배경 흐림(인물 모드): 머리·어깨를 바꿨으면 바뀐 그림에서 다시 오려냄
@@ -625,7 +627,10 @@ class Api:
                     _cv.circle(o8, q_, t_ * 4, (255, 255, 255), -1, _cv.LINE_AA)
                     _cv.circle(o8, q_, t_ * 3, (10, 132, 255), -1, _cv.LINE_AA)
                 out = o8.astype(np.float32) / 255
-            after = _b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)))
+            o_im = Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8))
+            if o_im.size[0] > maxw:          # 프리셋 썸네일 같은 작은 요청은 결과만 줄여서
+                o_im = o_im.resize((maxw, max(1, round(o_im.size[1] * maxw / o_im.size[0]))), Image.BILINEAR)
+            after = _b64jpg(o_im)
             shn = None
             if shoulders:
                 wr = float(rgb.shape[1])

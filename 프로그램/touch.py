@@ -17,6 +17,16 @@ def has_ops(per):
     return bool(per) and bool(per.get('pins') or per.get('push') or per.get('erase'))
 
 
+def fix_mask(h, w, dabs):
+    """고정 칠하기: 칠한 곳 1, 가장자리는 부드럽게"""
+    if not dabs:
+        return None
+    m = np.zeros((h, w), np.uint8)
+    for x, y, r in dabs:
+        cv2.circle(m, (int(round(x * w)), int(round(y * w))), max(1, int(round(r * w))), 255, -1, cv2.LINE_AA)
+    return cv2.GaussianBlur(m.astype(np.float32) / 255, (0, 0), max(1.0, w / 600))
+
+
 def _moved_pins(pins):
     return [p for p in (pins or []) if abs(p[0] - p[2]) + abs(p[1] - p[3]) > 1e-5]
 
@@ -37,7 +47,7 @@ def pin_map(h, w, pins, step=8):
     gy, gx = np.mgrid[0:h + step:step, 0:w + step:step].astype(np.float64)
     V = (gx + 1j * gy).ravel()
     d2 = np.abs(V[:, None] - P[None, :]) ** 2
-    W = 1.0 / (d2 + 1.0)
+    W = 1.0 / (d2 ** 1.5 + 1.0)                 # 가까운 핀일수록 훨씬 세게 → 끈 핀 둘레만 휨
     sw = W.sum(1)
     ps = (W * P[None, :]).sum(1) / sw
     qs = (W * Q[None, :]).sum(1) / sw
@@ -91,8 +101,9 @@ def erase(rgb, dabs):
     return out
 
 
-def apply(rgb, per, alpha=None):
-    """rgb float 0..1. alpha 가 있고 per['char'] 가 켜져 있으면 캐릭터만 움직임"""
+def apply(rgb, per, alpha=None, L=None):
+    """rgb float 0..1. alpha 가 있고 per['char'] 가 켜져 있으면 캐릭터만 움직임.
+    L(얼굴 점)이 있으면 인물에 붙어 잡힌 문틀·벽은 자동으로 안 움직이게, 고정 칠한 곳도 안 움직이게."""
     if not has_ops(per):
         return rgb
     import head
@@ -101,10 +112,25 @@ def apply(rgb, per, alpha=None):
     out = rgb
     if g is not None:
         mx, my = g
-        if per.get('char', True) is not False and head.available():
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        hold = fix_mask(h, w, per.get('fix'))
+        char = per.get('char', True) is not False and head.available()
+        if char:
             if alpha is None or alpha.shape != (h, w):
                 alpha = head.segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
-            out = head._composite(rgb.astype(np.float32), alpha, mx, my, None, fh=0.2 * min(h, w))
+            fh = 0.2 * min(h, w)
+            if L is not None:
+                try:
+                    fh = float(np.linalg.norm(np.asarray(L)[152] - np.asarray(L)[10]))
+                    gate = head._gate_from(alpha, head.person_only(alpha, L, fh), fh)
+                    if gate is not None:
+                        hold = (1 - gate) if hold is None else np.maximum(hold, 1 - gate)
+                except Exception:
+                    pass
+        if hold is not None:
+            mx = xx + (mx - xx) * (1 - hold); my = yy + (my - yy) * (1 - hold)
+        if char:
+            out = head._composite(rgb.astype(np.float32), alpha, mx.astype(np.float32), my.astype(np.float32), None, fh=0.2 * min(h, w))
         else:
-            out = cv2.remap(rgb.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+            out = cv2.remap(rgb.astype(np.float32), mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
     return np.clip(erase(out, per.get('erase')), 0, 1)

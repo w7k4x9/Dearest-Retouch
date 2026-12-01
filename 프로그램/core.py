@@ -476,7 +476,7 @@ class Engine:
             if touch.has_ops(pi):
                 # 이 장 손보기(핀·밀기·광택 지우개)
                 rgbt = np.asarray(im.convert('RGB'), np.float32) / 255.0
-                res = Image.fromarray((touch.apply(rgbt, pi, al) * 255 + 0.5).astype(np.uint8))
+                res = Image.fromarray((touch.apply(rgbt, pi, al, L if isinstance(L, np.ndarray) else None) * 255 + 0.5).astype(np.uint8))
                 if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
                 im = res
             if do_bg:

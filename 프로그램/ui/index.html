@@ -113,6 +113,10 @@ svg{display:block}
 .zoomctl button{border:0;background:transparent;color:#fff;height:22px;min-width:24px;padding:0 6px;border-radius:7px;cursor:pointer;font-weight:600}
 .zoomctl button:hover{background:rgba(255,255,255,.18)}
 .zoomctl .pct{min-width:46px;font-variant-numeric:tabular-nums}
+.zoomctl .vseg{display:flex;gap:2px}
+.zoomctl button.on{background:#fff;color:#111}
+.zoomctl button.toggled{background:#ff375f;color:#fff}
+.zoomctl .zsep{width:1px;align-self:stretch;background:rgba(255,255,255,.25);margin:3px 4px}
 /* ---- 이 장 손보기: 도구 막대·핀·붓 ---- */
 .tools{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:6;display:none;gap:2px;padding:3px;border-radius:10px;background:rgba(0,0,0,.55);backdrop-filter:blur(8px)}
 .tools.on{display:flex}
@@ -129,13 +133,18 @@ svg{display:block}
 .marks{position:absolute;inset:0;pointer-events:none}
 .pin{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#ffd60a;border:2px solid #111;box-shadow:0 0 0 1.5px #fff;pointer-events:auto;cursor:move}
 .pin.moved{background:#ff375f}
+.vp .pic canvas.fixmask{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;opacity:.45}
 .shdot{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#0a84ff;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4);pointer-events:auto;cursor:move}
 .shline{position:absolute;height:2px;background:#0a84ff;transform-origin:0 50%;pointer-events:none;box-shadow:0 0 2px rgba(0,0,0,.4)}
 .bcur{position:absolute;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none;z-index:4}
 .vp.tool-on, .vp.tool-on *{cursor:crosshair}
 .vp.tool-brush, .vp.tool-brush *{cursor:none}
 .th.edited::after{content:"";position:absolute;right:5px;top:5px;width:9px;height:9px;border-radius:50%;background:#ff375f;box-shadow:0 0 0 2px #fff}
-.inseg{margin-right:auto}
+.inseg{flex:1;display:flex}
+.inseg button{flex:1}
+.presetacts{display:flex;justify-content:space-between;gap:8px;margin-top:8px}
+.presetacts .linkbtn{font-size:12px;padding:2px 0}
+.presetacts .cfgbtn.on{background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px}
 .onebox{padding:12px 16px}
 .onebox h4{font-size:12px;font-weight:600;margin:14px 0 6px;color:var(--text2)}
 .onebox h4:first-child{margin-top:2px}
@@ -349,11 +358,6 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     <div class="toolbar pywebview-drag-region" ondblclick="if(event.target===this||event.target.closest('.ttl'))api('win_max')">
       <div class="ttl"><b id="ttlName">보정 작업실</b><span id="ttlSub">폴더를 추가해 주세요</span></div>
       <div class="seg" id="tabSeg"><button data-t="fix" class="on">보정</button><button data-t="crop">자르기</button><button data-t="name">이름 정리</button></div>
-      <button class="btn" id="diffBtn" onclick="toggleDiff()" title="머리·어깨·색 바꾸기·코 광택으로 바뀐 곳을 빨간 테두리로 표시 (색감 보정은 제외)">
-        <svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 1.6"/></svg>바뀐 곳</button>
-      <div class="seg" id="viewSeg">
-        <button data-v="split" class="on">분할</button><button data-v="side">나란히</button><button data-v="after">보정본</button>
-      </div>
     </div>
     <div class="stage" id="stage">
       <div class="empty" id="empty">
@@ -373,10 +377,11 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
         <button data-t="pin" title="핀: 클릭해서 핀을 꽂고, 핀을 끌면 그 부분이 고무판처럼 휘어요. 안 움직일 곳에도 핀을 꽂아 붙잡아요 (P)">📍 핀</button>
         <button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)">👉 밀기</button>
         <button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)">✨ 광택 지우개</button>
+        <button data-t="fix" title="고정 칠하기: 벽·창틀처럼 캐릭터랑 같이 휘면 안 되는 곳을 칠해서 붙잡아요 (F)">🧱 고정 칠하기</button>
         <button data-t="sh" id="shToolBtn" title="어깨 점: 파란 점을 끌어서 어깨 위치를 직접 잡아요 (S)">🔵 어깨 점</button>
       </div>
       <div class="topt" id="topt"></div>
-      <div class="zoomctl" id="zoomCtl"><button data-z="out" title="축소 (-)">−</button><button class="pct" data-z="fit" title="화면에 맞추기 (0)">100%</button><button data-z="in" title="확대 (+)">+</button><button data-z="fit" title="화면에 맞추기 (0) · 그림 더블클릭으로도 돼요">맞춤</button><button data-z="actual" title="실제 크기 (1)">1:1</button></div>
+      <div class="zoomctl" id="zoomCtl"><span class="vseg" id="viewSeg"><button data-v="split" class="on" title="가운데 선으로 원본·보정 비교">분할</button><button data-v="side" title="원본·보정 나란히">나란히</button><button data-v="after" title="보정본만">보정본</button></span><span class="zsep"></span><button id="diffBtn" onclick="toggleDiff()" title="머리·어깨·색 바꾸기·코 광택으로 바뀐 곳을 빨간 테두리로 표시 (색감 보정은 제외)">바뀐 곳</button><span class="zsep"></span><button data-z="out" title="축소 (-)">−</button><button class="pct" data-z="fit" title="화면에 맞추기 (0)">100%</button><button data-z="in" title="확대 (+)">+</button><button data-z="fit" title="화면에 맞추기 (0) · 그림 더블클릭으로도 돼요">맞춤</button><button data-z="actual" title="실제 크기 (1)">1:1</button></div>
       <div class="errbar" id="errbar"></div>
     </div>
     <div class="strip" id="strip"></div>
@@ -385,10 +390,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
   <!-- 인스펙터 -->
   <aside class="insp">
     <div class="pane" id="paneFix">
-    <div class="insp-top pywebview-drag-region"><div class="seg inseg" id="inspSeg"><button data-p="all" class="on" title="모든 장에 똑같이 들어가는 보정">모든 장</button><button data-p="one" title="지금 보는 이 장만 따로 손보기 (핀·밀기·광택 지우개·어깨 점)">이 장만</button></div>
-      <button class="btn cfgbtn" id="cfgBtn" onclick="toggleFolderCfg()" title="선택한 폴더에만 지금과 다른 설정을 쓰기" style="margin-left:auto;margin-right:6px">이 폴더만 따로</button>
-      <button class="btn" id="resetBtn" onclick="resetToPreset()" title="선택한 프리셋 값으로 되돌리기">
-        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.2 4.5A4 4 0 1 1 2 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M1.5 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>되돌리기</button>
+    <div class="insp-top pywebview-drag-region"><div class="seg inseg full" id="inspSeg"><button data-p="all" class="on" title="모든 장에 똑같이 들어가는 보정">모든 장</button><button data-p="one" title="지금 보는 이 장만 따로 손보기 (핀·밀기·광택 지우개·어깨 점)">이 장만</button></div>
     </div>
     <div class="cfgbar" id="cfgBar"></div>
     <div class="insp-body" id="inspBody">
@@ -397,6 +399,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>프리셋</div>
         <div class="sec-b">
           <div class="presets" id="presetGrid"></div>
+          <div class="presetacts"><button class="linkbtn" id="resetBtn" onclick="resetToPreset()" title="선택한 프리셋 값으로 되돌리기">↺ 프리셋 값으로 되돌리기</button><button class="linkbtn cfgbtn" id="cfgBtn" onclick="toggleFolderCfg()" title="선택한 폴더에만 지금과 다른 설정을 쓰기">이 폴더만 따로</button></div>
           <div class="modrow" id="modRow" style="display:none"><span class="muted"><span id="modName"></span> · 수정됨</span><button class="btn" onclick="openSave()">프리셋으로 저장…</button></div>
         </div>
       </section>
@@ -520,12 +523,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     <div class="insp-body" id="oneBody" hidden>
       <div class="onebox">
         <h4 id="oneName">이 장</h4>
-        <div class="toolgrid" id="oneTools">
-          <button data-t="pin"><b>📍 핀</b><span>꽂고 끌면 고무판처럼 휘어요 (목·어깨·턱선)</span></button>
-          <button data-t="push"><b>👉 밀기</b><span>끄는 방향으로 살짝 밀어요</span></button>
-          <button data-t="erase"><b>✨ 광택 지우개</b><span>못 찾은 광택·흰 점을 칠해서 지워요</span></button>
-          <button data-t="sh"><b>🔵 어깨 점</b><span>어깨 넓히기 위치를 직접 잡아요</span></button>
-        </div>
+        <div class="note" style="margin-top:0">그림 위 도구 막대에서 골라요: 📍 핀(P) · 👉 밀기(B) · ✨ 광택 지우개(E) · 🧱 고정 칠하기(F) · 🔵 어깨 점(S) · ✋ 보기(V)</div>
         <div class="opt" style="margin-top:10px" title="켜면 캐릭터만 움직이고 배경은 그대로 둬요 (드러난 곳만 메움)"><span>캐릭터만 움직이기 (배경은 그대로)</span><input type="checkbox" class="sw" id="oneChar" checked onchange="setPer(d => d.char = this.checked)"></div>
         <h4>이 장은 빼기</h4>
         <div class="opt"><span>얼굴·몸 보정 빼기 (색감만)</span><input type="checkbox" class="sw" id="oneOff" onchange="setPer(d => d.off = this.checked)"></div>
@@ -1091,6 +1089,12 @@ class Live {
     this.img = this.ctx.getImageData(0, 0, w, h);
     this.rebase();
   }
+  setHold(dabs){        // 고정 칠한 곳은 화면 미리보기에서도 안 움직이게
+    if (!dabs || !dabs.length){ this.hold = null; return; }
+    const {w, h} = this, c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
+    g.fillStyle = '#fff'; for (const [x, y, r] of dabs){ g.beginPath(); g.arc(x * w, y * w, Math.max(1, r * w), 0, Math.PI * 2); g.fill(); }
+    const d = g.getImageData(0, 0, w, h).data; this.hold = new Float32Array(w * h); for (let i = 0; i < w * h; i++) this.hold[i] = d[i * 4] / 255;
+  }
   rebase(){
     const {w, h} = this; this.src = new Uint8ClampedArray(this.img.data);
     this.mx = new Float32Array(w * h); this.my = new Float32Array(w * h);
@@ -1106,8 +1110,9 @@ class Live {
     x0 = Math.max(0, x0 | 0); y0 = Math.max(0, y0 | 0); x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
     if (x1 <= x0 || y1 <= y0) return;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++){
-      const i = y * w + x;
-      let sx = Math.max(0, Math.min(w - 1.001, mx[i])), sy = Math.max(0, Math.min(h - 1.001, my[i]));
+      const i = y * w + x, hd = this.hold ? this.hold[i] : 0;
+      let sx = x + (mx[i] - x) * (1 - hd), sy = y + (my[i] - y) * (1 - hd);
+      sx = Math.max(0, Math.min(w - 1.001, sx)); sy = Math.max(0, Math.min(h - 1.001, sy));
       const ix = sx | 0, iy = sy | 0, fx = sx - ix, fy = sy - iy, j = (iy * w + ix) * 4, j2 = j + w * 4;
       for (let c = 0; c < 3; c++)
         d[i * 4 + c] = (src[j + c] * (1 - fx) + src[j + 4 + c] * fx) * (1 - fy) + (src[j2 + c] * (1 - fx) + src[j2 + 4 + c] * fx) * fy;
@@ -1138,7 +1143,7 @@ class Live {
     const n = Px.length, st = 10, gw = Math.ceil(w / st) + 1, gh = Math.ceil(h / st) + 1, GX = new Float32Array(gw * gh), GY = new Float32Array(gw * gh);
     for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++){
       const vx = gx * st, vy = gy * st; let sw = 0, psx = 0, psy = 0, qsx = 0, qsy = 0; const W = new Float64Array(n);
-      for (let i = 0; i < n; i++){ const wi = 1 / ((Px[i] - vx) ** 2 + (Py[i] - vy) ** 2 + 1); W[i] = wi; sw += wi; psx += wi * Px[i]; psy += wi * Py[i]; qsx += wi * Qx[i]; qsy += wi * Qy[i]; }
+      for (let i = 0; i < n; i++){ const wi = 1 / (((Px[i] - vx) ** 2 + (Py[i] - vy) ** 2) ** 1.5 + 1); W[i] = wi; sw += wi; psx += wi * Px[i]; psy += wi * Py[i]; qsx += wi * Qx[i]; qsy += wi * Qy[i]; }
       psx /= sw; psy /= sw; qsx /= sw; qsy /= sw;
       let ar = 0, ai = 0;
       for (let i = 0; i < n; i++){ const pr = Px[i] - psx, pi = -(Py[i] - psy), qr = Qx[i] - qsx, qi = Qy[i] - qsy; ar += W[i] * (pr * qr - pi * qi); ai += W[i] * (pr * qi + pi * qr); }
@@ -1165,9 +1170,9 @@ class Live {
   }
 }
 const T = {tool:'view', per:{}, hist:[], live:null, drag:null, seq:0, saveT:null, edited:new Set(),
-  push:{r:0.05, s:0.6}, erase:{r:0.012}, sh:null, prevView:null};
+  push:{r:0.05, s:0.6}, erase:{r:0.012}, fix:{r:0.03}, sh:null, prevView:null};
 function perOf(){ return T.per || {}; }
-function perCount(d){ d = d || perOf(); return (d.pins || []).length + (d.push || []).length + (d.erase || []).length + (d.sh ? 1 : 0) + (d.off ? 1 : 0) + (d.widen_off ? 1 : 0); }
+function perCount(d){ d = d || perOf(); return (d.pins || []).length + (d.push || []).length + (d.erase || []).length + (d.fix || []).length + (d.sh ? 1 : 0) + (d.off ? 1 : 0) + (d.widen_off ? 1 : 0); }
 async function loadPer(){
   T.per = (S.cur && await api('per_get', S.cur.path)) || {}; T.hist = []; dropLive(true); renderOne(); drawMarks();
 }
@@ -1194,17 +1199,16 @@ function renderOne(){
   if ((d.pins || []).length) parts.push(`핀 ${d.pins.length}개`);
   if ((d.push || []).length) parts.push(`밀기 ${d.push.length}번`);
   if ((d.erase || []).length) parts.push(`광택 지우개 ${d.erase.length}번`);
+  if ((d.fix || []).length) parts.push(`고정 칠하기 ${d.fix.length}번`);
   if (d.sh) parts.push('어깨 점 직접 잡음');
   $('#oneSum').textContent = parts.length ? parts.join(' · ') : '아직 없어요. 위 도구를 고르고 그림 위에서 바로 고쳐요.';
-  $$('#oneTools button, #tools button').forEach(b => b.classList.toggle('on', b.dataset.t === T.tool));
+  $$('#tools button').forEach(b => b.classList.toggle('on', b.dataset.t === T.tool));
   $('#shToolBtn').style.display = S.fx.widen ? '' : 'none';
-  $('#oneTools button[data-t="sh"]').style.display = S.fx.widen ? '' : 'none';
   $('#oneWidenOff').closest('.opt').style.display = S.fx.widen ? '' : 'none';
 }
 function setInsp(which){
   $$('#inspSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === which));
   $('#inspBody').hidden = which !== 'all'; $('#oneBody').hidden = which !== 'one';
-  $('#cfgBtn').style.visibility = $('#resetBtn').style.visibility = which === 'all' ? '' : 'hidden';
   if (which === 'all' && T.tool !== 'view') setTool('view');
   renderOne();
 }
@@ -1217,15 +1221,16 @@ function setTool(t){
     if ($('#oneBody').hidden) setInsp('one');
   } else if (T.prevView && T.prevView !== S.view){ S.view = T.prevView; T.prevView = null; syncView(); }
   renderOne(); renderTopt(); drawMarks();
-  $$('#view .vp').forEach(vp => { vp.classList.toggle('tool-on', t !== 'view'); vp.classList.toggle('tool-brush', t === 'push' || t === 'erase'); });
+  $$('#view .vp').forEach(vp => { vp.classList.toggle('tool-on', t !== 'view'); vp.classList.toggle('tool-brush', isBrush(t)); });
 }
-$$('#tools button, #oneTools button').forEach(b => b.onclick = () => setTool(T.tool === b.dataset.t && b.dataset.t !== 'view' ? 'view' : b.dataset.t));
+$$('#tools button').forEach(b => b.onclick = () => setTool(T.tool === b.dataset.t && b.dataset.t !== 'view' ? 'view' : b.dataset.t));
 function renderTopt(){
   const el = $('#topt'), t = T.tool;
   let h = '';
   if (t === 'pin') h = '클릭: 핀 꽂기 · 핀 끌기: 휘기 · 핀 오른쪽 클릭: 빼기 · 안 움직일 곳에도 핀을 꽂아 붙잡아요 <button onclick="setPer(d=>d.pins=[])">핀 모두 빼기</button>';
   else if (t === 'push') h = `붓 크기 <input type="range" min="0.01" max="0.2" step="0.005" value="${T.push.r}" oninput="T.push.r=+this.value"> 세기 <input type="range" min="0.1" max="1" step="0.05" value="${T.push.s}" oninput="T.push.s=+this.value"> <span>[ ] 크기</span>`;
   else if (t === 'erase') h = `지우개 크기 <input type="range" min="0.003" max="0.06" step="0.001" value="${T.erase.r}" oninput="T.erase.r=+this.value"> <span>[ ] 크기 · 광택 위를 칠해요</span>`;
+  else if (t === 'fix') h = `붓 크기 <input type="range" min="0.005" max="0.12" step="0.001" value="${T.fix.r}" oninput="T.fix.r=+this.value"> <span>벽·창틀처럼 안 움직일 곳을 칠해요 (빨갛게 보여요) · 오른쪽 클릭 끌기로 화면 이동</span> <button onclick="setPer(d=>d.fix=[])">모두 지우기</button>`;
   else if (t === 'sh') h = '파란 점을 끌어서 어깨 위치를 잡아요 <button onclick="setPer(d=>{delete d.sh})">자동으로</button>';
   el.innerHTML = h; el.classList.toggle('on', !!h);
 }
@@ -1253,7 +1258,7 @@ function drawMarks(){
   if (T.tool === 'sh'){ const sh = d.sh || T.sh; if (sh){
     const [a, b] = sh, ax = a[0] * 100, ay = a[1] / hr * 100, bx = b[0] * 100, by = b[1] / hr * 100;
     h += `<div class="shline" id="shLine"></div><div class="shdot" data-i="0" style="left:${ax}%;top:${ay}%"></div><div class="shdot" data-i="1" style="left:${bx}%;top:${by}%"></div>`; } }
-  mk.innerHTML = h; placeShLine();
+  mk.innerHTML = h; placeShLine(); drawFixMask();
   let bc = pic.querySelector('.bcur'); if (!bc){ bc = document.createElement('div'); bc.className = 'bcur'; pic.appendChild(bc); }
 }
 function placeShLine(){
@@ -1262,10 +1267,21 @@ function placeShLine(){
   const ax = parseFloat(ds[0].style.left) / 100 * W, ay = parseFloat(ds[0].style.top) / 100 * H, bx = parseFloat(ds[1].style.left) / 100 * W, by = parseFloat(ds[1].style.top) / 100 * H;
   ln.style.left = ax + 'px'; ln.style.top = ay + 'px'; ln.style.width = Math.hypot(bx - ax, by - ay) + 'px'; ln.style.transform = `rotate(${Math.atan2(by - ay, bx - ax)}rad)`;
 }
-function brushR(){ return T.tool === 'push' ? T.push.r : T.erase.r; }
+function brushR(){ return T.tool === 'push' ? T.push.r : T.tool === 'fix' ? T.fix.r : T.erase.r; }
+function isBrush(t){ return t === 'push' || t === 'erase' || t === 'fix'; }
+function drawFixMask(){        // 고정 칠한 곳을 빨갛게 (고정 칠하기 도구일 때만)
+  const vp = afterVp(); if (!vp) return; const pic = vp.querySelector('.pic');
+  let cv = pic.querySelector('canvas.fixmask');
+  const dabs = perOf().fix || [];
+  if (T.tool !== 'fix' || !dabs.length){ if (cv) cv.remove(); return; }
+  if (!cv){ cv = document.createElement('canvas'); cv.className = 'fixmask'; pic.insertBefore(cv, pic.querySelector('.marks')); }
+  const W = 800, H = Math.round(800 * hRatio()); cv.width = W; cv.height = H;
+  const c = cv.getContext('2d'); c.clearRect(0, 0, W, H); c.fillStyle = '#ff2d55';
+  for (const [x, y, r] of dabs){ c.beginPath(); c.arc(x * W, y * W, Math.max(1, r * W), 0, Math.PI * 2); c.fill(); }
+}
 function moveCursor(e){
   const vp = afterVp(); if (!vp) return; const bc = vp.querySelector('.bcur'); if (!bc) return;
-  if (!(T.tool === 'push' || T.tool === 'erase')){ bc.style.display = 'none'; return; }
+  if (!isBrush(T.tool)){ bc.style.display = 'none'; return; }
   const [x, y, r] = normPos(e); bc.style.display = 'block';
   bc.style.left = x * r.width + 'px'; bc.style.top = y * r.width + 'px'; bc.style.width = bc.style.height = 2 * brushR() * r.width + 'px';
 }
@@ -1287,7 +1303,15 @@ $('#view').addEventListener('mousedown', e => {
     const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); T.drag = null; setPer(d => d.sh = base); };
     window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up); return;
   }
-  const L = ensureLive(); if (!L) return; L.rebase();
+  if (T.tool === 'fix'){
+    const dabs = [[x, y, T.fix.r]]; let lx = x, ly = y; T.drag = {kind:'fix'};
+    const show = () => { const keep = perOf().fix; T.per.fix = (keep || []).concat(dabs); drawFixMask(); T.per.fix = keep; if (!keep) delete T.per.fix; };
+    show();
+    const mv = ev => { moveCursor(ev); const [nx, ny] = normPos(ev); if (Math.hypot(nx - lx, ny - ly) < T.fix.r * 0.4) return; dabs.push([nx, ny, T.fix.r]); lx = nx; ly = ny; show(); };
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); T.drag = null; setPer(d => { d.fix = (d.fix || []).concat(dabs); }, true); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up); return;
+  }
+  const L = ensureLive(); if (!L) return; L.rebase(); L.setHold(perOf().fix);
   if (T.tool === 'pin'){
     const pins = JSON.parse(JSON.stringify(perOf().pins || []));
     let i = e.target.classList.contains('pin') ? +e.target.dataset.i : -1;
@@ -1328,7 +1352,7 @@ function drawView(){
   const t = $('#afterTag'); if (t) t.textContent = S.holdOrig ? '원본' : '보정';
   $('#zoomCtl').classList.add('on'); $('#tools').classList.add('on');
   if (T.live) T.live.cv.style.display = S.holdOrig ? 'none' : '';
-  v.querySelectorAll('.vp').forEach(vp => { vp.classList.toggle('tool-on', T.tool !== 'view'); vp.classList.toggle('tool-brush', T.tool === 'push' || T.tool === 'erase'); });
+  v.querySelectorAll('.vp').forEach(vp => { vp.classList.toggle('tool-on', T.tool !== 'view'); vp.classList.toggle('tool-brush', isBrush(T.tool)); });
   if (T.tool !== 'view') drawMarks();
   VZ.layout();
 }
@@ -1338,6 +1362,7 @@ function placeSplit(vp, g){
   const x = S.holdOrig ? x1 : x0 + S.split * (x1 - x0);
   vp.querySelector('.b').style.clipPath = `inset(0 ${Math.max(0, g.pw - (x - g.l))}px 0 0)`;
   const d = vp.querySelector('.divider'); d.style.left = x + 'px'; d.style.display = S.holdOrig ? 'none' : '';
+  d.style.top = Math.max(0, g.t) + 'px'; d.style.bottom = Math.max(0, g.vh - g.t - g.ph) + 'px';
 }
 function splitDrag(vp, e){
   const move = ev => { const g = VZ.geom(vp), r = vp.getBoundingClientRect();
@@ -1568,7 +1593,7 @@ $$('#tabSeg button').forEach(b => b.onclick = () => setTab(b.dataset.t));
 function setTab(t){
   S.tab = t;
   $$('#tabSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-  $('#viewSeg').style.display = t === 'fix' ? '' : 'none';
+  $('#zoomCtl').style.display = $('#tools').style.display = $('#topt').style.display = t === 'fix' ? '' : 'none';
   $('#paneFix').hidden = t !== 'fix'; $('#paneCrop').hidden = t !== 'crop'; $('#paneName').hidden = t !== 'name';
   $('#strip').style.display = t === 'name' ? 'none' : '';
   $('#nameList').classList.toggle('on', t === 'name');
@@ -1818,9 +1843,9 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space' && !e.repeat && S.cur && S.tab === 'fix'){ e.preventDefault(); S.holdOrig = true; drawView(); }
   if (S.cur && S.tab === 'fix' && e.target.type !== 'range' && VZ.key(e)) e.preventDefault();
   if (S.cur && S.tab === 'fix' && !e.ctrlKey && !e.metaKey && !e.altKey){
-    const k = e.key.toLowerCase(), m = {v:'view', p:'pin', b:'push', e:'erase', s:'sh'};
+    const k = e.key.toLowerCase(), m = {v:'view', p:'pin', b:'push', e:'erase', f:'fix', s:'sh'};
     if (m[k]){ e.preventDefault(); setTool(m[k]); if (m[k] !== 'view') setInsp('one'); }
-    if (e.key === '[' || e.key === ']'){ const o = T.tool === 'push' ? T.push : T.tool === 'erase' ? T.erase : null;
+    if (e.key === '[' || e.key === ']'){ const o = T.tool === 'push' ? T.push : T.tool === 'erase' ? T.erase : T.tool === 'fix' ? T.fix : null;
       if (o){ e.preventDefault(); o.r = Math.max(0.003, Math.min(0.2, o.r * (e.key === ']' ? 1.15 : 0.87))); renderTopt(); } }
   }
   if (S.cur && S.tab === 'fix' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && T.hist.length){ e.preventDefault(); perUndo(); }
