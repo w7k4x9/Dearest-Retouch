@@ -135,6 +135,8 @@ svg{display:block}
 .pin.moved{background:#ff375f}
 .vp .pic canvas.fixmask{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;opacity:.45}
 .shdot{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#0a84ff;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4);pointer-events:auto;cursor:move}
+.shdot.unsure{background:#ff9500}.shline.unsure{background:#ff9500}
+#topt.warn{background:rgba(178,80,0,.92)!important}
 .shline{position:absolute;height:2px;background:#0a84ff;transform-origin:0 50%;pointer-events:none;box-shadow:0 0 2px rgba(0,0,0,.4)}
 .bcur{position:absolute;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none;z-index:4}
 .vp.tool-on, .vp.tool-on *{cursor:crosshair}
@@ -536,7 +538,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     <div class="insp-body" id="oneBody" hidden>
       <div class="onebox">
         <div class="onehead"><b id="oneName">이 장</b><button class="linkbtn tiny" onclick="perClear()">이 장 처음으로</button></div>
-        <div class="grp"><div class="grp-h">손보기 도구</div><div class="tools" id="tools"><button data-t="view" class="on" title="보기: 끌면 화면 이동, 휠 확대 (V)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5V5a1 1 0 0 1 2 0v3M5.5 7.5V3.5a1 1 0 0 1 2 0V7M7.5 7V3a1 1 0 0 1 2 0v4M9.5 7.5V4.5a1 1 0 0 1 2 0V10a4.5 4.5 0 0 1-4.5 4.5h-.3A4 4 0 0 1 3.4 13L2 10.6a1 1 0 0 1 1.6-1.2l.9 1.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>보기</span><kbd>V</kbd></button><button data-t="pin" title="핀: 클릭해서 꽂고, 끌면 그 둘레가 고무판처럼 휘어요. 안 움직일 곳에도 꽂아 붙잡아요 (P)"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.2V15" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>핀</span><kbd>P</kbd></button><button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8h9M8 4.5L11.5 8 8 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 3v10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>밀기</span><kbd>B</kbd></button><button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1.5l1.3 3.2L12.5 6 9.3 7.3 8 10.5 6.7 7.3 3.5 6l3.2-1.3z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg><span>광택 지우개</span><kbd>E</kbd></button><button data-t="fix" title="배경 고정: 캐릭터랑 같이 휘면 안 되는 벽·창틀을 칠해요 (F)"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>배경 고정</span><kbd>F</kbd></button><button data-t="sh" id="shToolBtn" title="어깨 점: 파란 점을 끌어서 어깨 위치를 잡아요 (S)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 13c0-3 2.5-5 6-5s6 2 6 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="3.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="12.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="8" cy="4.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>어깨 점</span><kbd>S</kbd></button></div></div>
+        <div class="grp"><div class="grp-h">손보기 도구</div><div class="tools" id="tools"><button data-t="view" class="on" title="보기: 끌면 화면 이동, 휠 확대 (V)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5V5a1 1 0 0 1 2 0v3M5.5 7.5V3.5a1 1 0 0 1 2 0V7M7.5 7V3a1 1 0 0 1 2 0v4M9.5 7.5V4.5a1 1 0 0 1 2 0V10a4.5 4.5 0 0 1-4.5 4.5h-.3A4 4 0 0 1 3.4 13L2 10.6a1 1 0 0 1 1.6-1.2l.9 1.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>보기</span><kbd>V</kbd></button><button data-t="pin" title="핀: 클릭해서 꽂고, 끌면 그 둘레가 고무판처럼 휘어요. 안 움직일 곳에도 꽂아 붙잡아요 (P)"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.2V15" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>핀</span><kbd>P</kbd></button><button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8h9M8 4.5L11.5 8 8 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 3v10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>밀기</span><kbd>B</kbd></button><button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1.5l1.3 3.2L12.5 6 9.3 7.3 8 10.5 6.7 7.3 3.5 6l3.2-1.3z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg><span>광택 지우개</span><kbd>E</kbd></button><button data-t="fix" title="배경 고정: 캐릭터랑 같이 휘면 안 되는 벽·창틀을 칠해요 (F)"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>배경 고정</span><kbd>F</kbd></button><button data-t="sh" id="shToolBtn" title="어깨 점: 찾은 어깨 점을 끌어서 고쳐요. 바뀐 곳을 켜도 나와요 (S)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 13c0-3 2.5-5 6-5s6 2 6 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="3.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="12.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="8" cy="4.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>어깨 점</span><kbd>S</kbd></button></div></div>
         <div class="grp"><div class="grp-h">이 장만 더하기·빼기 <span class="tiny">모든 장 값 기준 ±</span></div><div class="grp-b"><div class="sl dl" data-d="head_amt"><div class="lb"><span>머리 작게</span><span class="v"></span></div><input type="range" min="-0.08" max="0.08" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="head_top"><div class="lb"><span>정수리 낮추기</span><span class="v"></span></div><input type="range" min="-0.3" max="0.3" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="neck_amt"><div class="lb"><span>목 굵게</span><span class="v"></span></div><input type="range" min="-0.2" max="0.2" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="widen_amt"><div class="lb"><span>어깨 넓히기</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_w"><div class="lb"><span>얼굴 너비</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_jaw"><div class="lb"><span>턱 너비</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_eye"><div class="lb"><span>눈 크기</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_mid"><div class="lb"><span>중안부 길이</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div></div></div>
         <div class="grp"><div class="grp-h">이 장은 빼기</div><div class="grp-b"><div class="opt"><span>얼굴·몸 보정 빼기 (색감만)</span><input type="checkbox" class="sw" id="oneOff" onchange="setPer(d => d.off = this.checked)"></div><div class="opt"><span>어깨 넓히기만 빼기</span><input type="checkbox" class="sw" id="oneWidenOff" onchange="setPer(d => d.widen_off = this.checked)"></div><div class="opt" title="켜면 캐릭터만 움직이고 배경은 그대로 둬요"><span>캐릭터만 움직이기</span><input type="checkbox" class="sw" id="oneChar" checked onchange="setPer(d => d.char = this.checked)"></div></div></div>
         <div class="grp"><div class="grp-h">이 장에 한 것</div><div class="grp-b"><div class="onesum" id="oneSum"></div><div style="display:flex;gap:6px;margin-top:8px"><button class="btn" onclick="perUndo()">되돌리기 ⌘Z</button></div></div></div>
@@ -695,7 +697,7 @@ async function init(){
   if (L.opts){ $('#upscale').checked = L.opts.upscale!==false; $('#skipBig').checked = L.opts.skip_w!==0;
                S.mode = L.opts.mode||'new'; S.outDir = L.opts.out_dir||null; $('#recursive').checked = L.opts.recursive!==false; }
   if (L.view) S.view = L.view;
-  if (L.fx) Object.assign(S.fx, L.fx);
+  if (L.fx) Object.assign(S.fx, L.fx); S.fx.show_mask = false;   // 바뀐 곳 보기는 켤 때마다 새로 (어깨 점 편집과 같이 켜져요)
   if (L.crop) Object.assign(S.crop, L.crop);
   S.colors = st.colors || {};
   buildSliders(); buildFx(); syncCropCtl(); buildColors(); buildPresets(); syncMode(); syncView();
@@ -832,7 +834,11 @@ function syncFx(){
     inp.style.setProperty('--p', ((S.fx[k] - inp.min) / (inp.max - inp.min) * 100) + '%'); row.querySelector('.v').textContent = FXFMT[k](S.fx[k]); });
   faceSummary(); updMod();
 }
-function toggleDiff(){ S.fx.show_mask = !S.fx.show_mask; syncFx(); requestPreview(); saveLast(); }
+function toggleDiff(){ S.fx.show_mask = !S.fx.show_mask;
+  // 바뀐 곳을 켜면 어깨 점도 바로 보이고 끌 수 있게 (어깨 넓히기를 쓸 때)
+  if (S.fx.show_mask && S.fx.widen && T.tool === 'view'){ T.autoSh = true; setTool('sh'); }
+  else if (!S.fx.show_mask && T.autoSh){ T.autoSh = false; if (T.tool === 'sh') setTool('view'); }
+  syncFx(); requestPreview(); saveLast(); }
 function onFx(){ setTimeout(renderOne); S.fx.neck = $('#neckOn').checked; S.fx.faceshape = $('#faceOn').checked; S.fx.bg = $('#bgOn').checked; S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
 function showNose(info){
   const el = $('#noseStatus'); if (!S.fx.nose || !S.noseOk) return;
@@ -975,7 +981,7 @@ function showPreview(r, path, seq){
   $('#errbar').classList.toggle('on', !!r.error);
   if (r.error) $('#errbar').textContent = '미리보기에서 오류가 났어요 (프로그램\\오류.log 에 기록): ' + r.error;
   if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h];
-    if (r.sh) T.sh = r.sh;
+    if (r.sh) T.sh = r.sh; T.shU = !!r.sh_unsure; if (T.tool === 'sh') renderTopt();
     if (seq === undefined || seq >= T.seq){ if (!T.drag) dropLive(); }
     drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
 }
@@ -1275,8 +1281,11 @@ function renderTopt(){
   else if (t === 'push') h = `붓 크기 <input type="range" min="0.01" max="0.2" step="0.005" value="${T.push.r}" oninput="T.push.r=+this.value"> 세기 <input type="range" min="0.1" max="1" step="0.05" value="${T.push.s}" oninput="T.push.s=+this.value"> <span>[ ] 크기</span>`;
   else if (t === 'erase') h = `지우개 크기 <input type="range" min="0.003" max="0.06" step="0.001" value="${T.erase.r}" oninput="T.erase.r=+this.value"> <span>[ ] 크기 · 광택 위를 칠해요</span>`;
   else if (t === 'fix') h = `붓 크기 <input type="range" min="0.005" max="0.12" step="0.001" value="${T.fix.r}" oninput="T.fix.r=+this.value"> <span>벽·창틀처럼 안 움직일 곳을 칠해요 (빨갛게 보여요) · 오른쪽 클릭 끌기로 화면 이동</span> <button onclick="setPer(d=>d.fix=[])">모두 지우기</button>`;
-  else if (t === 'sh') h = '파란 점을 끌어서 어깨 위치를 잡아요 <button onclick="setPer(d=>{delete d.sh})">자동으로</button>';
-  el.innerHTML = h; el.classList.toggle('on', !!h);
+  else if (t === 'sh'){ const d = perOf();
+    h = d.sh ? '어깨 점을 직접 맞췄어요 · 점을 끌어 다시 고칠 수 있어요 <button onclick="setPer(d=>{delete d.sh})">자동으로</button>'
+      : T.shU ? '어깨를 확실히 못 찾아서 이 장은 어깨를 안 넓혔어요 · 주황 점을 양쪽 어깨에 끌어다 놓으면 적용돼요'
+      : T.sh ? '찾은 어깨 점이에요 · 어긋났으면 파란 점을 끌어 맞추세요' : '어깨 넓히기를 켜면 찾은 어깨 점이 나와요'; }
+  el.innerHTML = h; el.classList.toggle('on', !!h); el.classList.toggle('warn', t === 'sh' && !perOf().sh && !!T.shU);
 }
 function afterVp(){ return $('#view .vp[data-k="a"]'); }
 function dropLive(force){
@@ -1301,7 +1310,8 @@ function drawMarks(){
     h += `<div class="pin${mv ? ' moved' : ''}" data-i="${i}" style="left:${p[2] * 100}%;top:${p[3] / hr * 100}%"></div>`; });
   if (T.tool === 'sh'){ const sh = d.sh || T.sh; if (sh){
     const [a, b] = sh, ax = a[0] * 100, ay = a[1] / hr * 100, bx = b[0] * 100, by = b[1] / hr * 100;
-    h += `<div class="shline" id="shLine"></div><div class="shdot" data-i="0" style="left:${ax}%;top:${ay}%"></div><div class="shdot" data-i="1" style="left:${bx}%;top:${by}%"></div>`; } }
+    const u = !d.sh && T.shU ? ' unsure' : '';
+    h += `<div class="shline${u}" id="shLine"></div><div class="shdot${u}" data-i="0" style="left:${ax}%;top:${ay}%"></div><div class="shdot${u}" data-i="1" style="left:${bx}%;top:${by}%"></div>`; } }
   mk.innerHTML = h; placeShLine(); drawFixMask();
   let bc = pic.querySelector('.bcur'); if (!bc){ bc = document.createElement('div'); bc.className = 'bcur'; pic.appendChild(bc); }
 }

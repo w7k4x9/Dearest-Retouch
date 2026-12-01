@@ -289,6 +289,71 @@ def _hair_match(rgb, alpha, sure_top, body):
 
 
 _wm_cache = {}
+_hold_cache = {}
+_dbg = {}
+NECK_HOLD = True
+
+
+def _skin_mask(rgb, L, alpha, fh):
+    """얼굴 아래쪽 피부색(그늘 포함)과 같은 곳 (uint8 0/1)"""
+    try:
+        h, w = alpha.shape
+        chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+        up = (top - chin) / (np.linalg.norm(top - chin) + 1e-6)
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        vf = ((xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]) / fh
+        lab = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2Lab)
+        fm = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(fm, [np.round(L[_FACE_OVAL, :2]).astype(np.int32)], 1)
+        pc = _palette(lab, (fm > 0) & (vf > 0.05) & (vf < 0.45) & (alpha > 0.6), k=6)
+        if pc is None:
+            return None
+        sk = ((_pdist(lab, pc) < 10.0) & (alpha > 0.5)).astype(np.uint8)
+        k = max(3, int(0.02 * fh)) | 1
+        return cv2.morphologyEx(sk, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    except Exception:
+        return None
+
+
+def hair_hold(rgb, alpha, L):
+    """머리카락 고정 지도 0..1 (몸 보정이 머리카락을 끌고 가지 않게). 정수리 머리카락 색 기준."""
+    try:
+        key = (rgb.shape, np.round(np.asarray(L)[[1, 10, 152]], 1).tobytes(), hash(np.ascontiguousarray(rgb[::9, ::9]).tobytes()))
+        if key in _hold_cache:
+            return _hold_cache[key]
+        h, w = rgb.shape[:2]
+        chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+        fh = float(np.linalg.norm(top - chin)); up = (top - chin) / (fh + 1e-6); rt = np.array([-up[1], up[0]], np.float32)
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        vv = ((xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]) / fh
+        uu = np.abs((xx - chin[0]) * rt[0] + (yy - chin[1]) * rt[1]) / fh
+        fm = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(fm, [np.round(L[_FACE_OVAL, :2]).astype(np.int32)], 1)
+        # 머리카락 아닌 쪽 색: 옷 + 얼굴 아래쪽 피부(그늘 포함) → 목 그늘을 검은 머리로 잘못 잡지 않게
+        skin = (fm > 0) & (vv < 0.45) & (vv > 0.05)
+        # 몸 보정용은 '확실한 머리카락'만: 머리 색에 아주 가깝고, 피부·옷 색과는 분명히 다른 곳
+        lab = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2Lab)
+        hc = _palette(lab, (vv > 1.05) & (uu < 1.1) & (alpha > 0.6))
+        bc = _palette(lab, (((vv < -0.8) & (vv > -2.0) & (uu < 1.8)) | skin) & (alpha > 0.6), k=8)
+        if hc is None or bc is None:
+            r = None
+        else:
+            dh = _pdist(lab, hc); db = _pdist(lab, bc)
+            hair = ((dh < 9.0) & (db - dh > 3.0) & (alpha > 0.3)).astype(np.uint8)
+            hair = cv2.morphologyEx(hair, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            # 정수리 머리와 이어진 덩어리만 (팔·옷 무늬처럼 떨어진 곳 제외)
+            n_, lab_ = cv2.connectedComponents(cv2.dilate(hair, np.ones((5, 5), np.uint8)), connectivity=8)
+            topm = ((vv > 1.05) & (uu < 1.1)) & (lab_ > 0)
+            keep = np.unique(lab_[topm]); keep = keep[keep > 0]
+            hair = (np.isin(lab_, keep) & (hair > 0)).astype(np.float32)
+            hair[fm > 0] = 0                 # 얼굴 피부는 머리카락이 아님
+            r = np.clip(cv2.GaussianBlur(cv2.dilate(hair, np.ones((5, 5), np.uint8)), (0, 0), max(1.5, 0.015 * fh)), 0, 1)
+        if len(_hold_cache) > 6:
+            _hold_cache.clear()
+        _hold_cache[key] = r
+        return r
+    except Exception:
+        return None
 
 
 def weight_map(shape, L, rgb=None, alpha=None):
@@ -492,6 +557,7 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
     m = clean_matte(alpha)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     disp = np.hypot(px - xx, py - yy)
+    lay = m if layer_alpha is None else m * layer_alpha.astype(np.float32)
     moved = (disp > 0.3).astype(np.uint8)
     if moved.sum() == 0:
         return rgb
@@ -530,7 +596,7 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
     # 테두리(반투명 머리카락)만 배경색을 빼서 순수한 캐릭터 색으로, 안쪽은 원본 그대로
     fg = np.where(l3 > 0.02, (rgb - plate * (1 - l3)) / np.maximum(l3, 0.05), rgb)
     fg = np.where(l3 > 0.97, rgb, np.clip(fg, 0, 1))
-    warped = cv2.remap(np.dstack([fg * l3, m]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    warped = cv2.remap(np.dstack([fg * lay[..., None], lay]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     wa = warped[..., 3]
     out = warped[..., :3] + plate * (1 - wa[..., None])
     # 움직이지 않은 곳(과 메운 곳 밖)은 원본 픽셀 그대로
@@ -596,8 +662,11 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
         sh = dict({k: v for k, v in (sh or {}).items() if k != 'bad'}, l=fl, r=fr, src='직접')
     warn = None
     if sh is not None and 'bad' in sh:
-        warn = sh['bad'] + ' → 얼굴 아래를 가로로만 넓힘'
-        sh = None
+        # 어깨를 확실히 못 찾았으면 기계적으로 넓히지 않아요 (엉뚱한 곳·땋은 머리가 휘는 원인)
+        warn = sh['bad'] + ' → 이 장은 어깨를 안 넓혔어요. 바뀐 곳에서 주황 점을 어깨에 옮기면 적용돼요'
+        return rgb, dict(alpha=alpha, shoulders=dict(sh.get('cand') or {}, unsure=True) if sh.get('cand') else None, warn=warn)
+    if sh is None:
+        return rgb, dict(alpha=alpha, shoulders=None, warn='어깨를 못 찾아서 안 넓혔어요')
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     if sh is not None:
         pl, pr = np.array(sh['l'], np.float32), np.array(sh['r'], np.float32)
@@ -648,6 +717,9 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
         body_w = cv2.GaussianBlur(np.clip(cv2.dilate(mine, np.ones((15, 15), np.uint8)), 0, 1).astype(np.float32), (0, 0), max(3.0, half * 0.08))
         if gate is not None:
             body_w = body_w * gate
+        hold = hair_hold(rgb, alpha_full, L)
+        if hold is not None:
+            body_w = body_w * (1 - hold)      # 머리카락(땋은 머리 등)은 어깨 넓히기에서 안 움직여요
         hands = [np.array(q, np.float32) for q in (sh.get('hands') or [])]
 
         # 부풀리기(포토샵 유동화 '부풀리기' 붓): 어깨 관절이 아니라 '보이는 어깨 둥근 부분' 위에 붓을 대요.
@@ -833,9 +905,10 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     su, sv = du * g, dv * g
     # 머리카락이 화면 위 테두리에 닿아 잘린 컷은 정수리를 누르지 않아요 (누르면 잘린 머리 끝이 일자로 드러남)
     # 머리카락이 위 테두리에 닿아 잘린 컷인지 (정수리 누르기와 상관없이 판단)
-    cut_top = alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 0.02 * fh)
+    # 머리 몇 가닥만 닿은 건 잘린 컷이 아님 (머리 덩어리가 얼굴 폭의 1/4 이상 닿아야)
+    cut_top = alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 2 * 0.25 * fh)
     if cut_top:
-        # 위가 잘린 컷: 머리가 작아진 만큼 이마선~그림 위 끝 사이를 머리카락으로 채워야 해요.
+        # 위가 잘린 컷(정수리 낮추기 꺼짐): 머리가 작아진 만큼 이마선~그림 위 끝 사이를 머리카락으로 채워야 해요.
         # 예전엔 위 끝 근처 좁은 띠에서 몰아서 늘여 머리카락이 위로 쭉 뽑혀 보였어요 → 이마선부터 위 끝까지 고르게 나눠 늘여요.
         # 정수리 낮추기를 올리면 이마선 바로 위 머리는 더 눌러 담고(덜 솟아 보임) 위쪽에서 조금 더 늘여요. 옆은 조이지 않아요.
         ux, uy = float(up[0]), float(up[1])
@@ -851,7 +924,9 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         d0 = (0.75 * fh - cv) * k                          # 결과 그림에서 이마선 조금 아래부터 (이마 위 머리 시작)
         E = dv + to_edge                                    # 이 세로줄에서 그림 위 끝 (가운데 기준)
         x = np.clip((dv - d0) / np.maximum(E - d0, 1.0), 0, 1)
-        cc = float(np.clip(crown, 0, 0.45)) * 1.6           # 0..0.72 (1 미만이라 접히지 않음)
+        # 정수리 누르기: 위 끝은 붙잡은 채 이마선 쪽 머리를 아래로 눌러 담아요 (위가 잘린 컷이라 머리 끝이 일자로 드러나지 않게).
+        # x=0(이마선) 근처를 (1+p)배 눌러 담고, 위로 갈수록 덜 → 위 끝은 그대로
+        cc = float(np.clip(crown, 0, 0.45)) * 1.4           # 0..0.63 (1 미만이라 접히지 않음, 위 끝 늘어남 최대 2.7배)
         fx_ = x + cc * x * (1 - x)
         s0 = d0 / k
         sv_cut = s0 + (E - s0) * fx_
@@ -878,10 +953,16 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         inf = (1 - t) > 0.05
         mg = max(4.0, 0.3 * fh)
         ff = np.ones((h, w), np.float32)
-        lay_a = alpha
+        lay_a = None
         for side, sl, dist_ in (('top', (slice(0, 2), slice(None)), yy), ('bottom', (slice(h - 2, h), slice(None)), h - 1 - yy),
                                 ('left', (slice(None), slice(0, 2)), xx), ('right', (slice(None), slice(w - 2, w)), w - 1 - xx)):
             if ((alpha[sl] > 0.5) & inf[sl]).sum() > 0.02 * fh:
+                if side == 'top' and crown > 0.001 and not cut_top:
+                    # 머리 몇 가닥만 위 테두리에 닿은 컷에서 정수리를 누를 땐 위 테두리를 붙잡지 않아요
+                    # (붙잡으면 가닥 끝이 위에 떨어져 남음). 테두리에서 잘려 있던 가닥 끝만 살짝 흐리게.
+                    fade = np.clip(yy / max(3.0, 0.05 * fh), 0, 1)
+                    lay_a = fade * fade * (3 - 2 * fade)
+                    continue
                 fs = np.clip(dist_ / mg, 0, 1)
                 ff = np.minimum(ff, fs * fs * (3 - 2 * fs))
         px = xx + (px - xx) * ff
@@ -893,7 +974,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         if gate is not None:
             px = xx + (px - xx) * gate
             py = yy + (py - yy) * gate
-        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
+        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True, layer_alpha=lay_a)
         return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True, crown=('cut' if cut_top else 'down') if crown > 0.001 else None)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
@@ -1018,9 +1099,19 @@ def neck(rgb, L, amount, alpha=None):
     ts = np.arange(-1.2 * fh, 1.2 * fh, 1.0)
     pts = nk[None] + ts[:, None] * rt[None]
     ok = (pts[:, 0] >= 0) & (pts[:, 0] < w) & (pts[:, 1] >= 0) & (pts[:, 1] < h)
+    # 목 = 턱 밑의 '피부색' 기둥. 캐릭터 실루엣(머리카락·옷깃 포함)이 아니라 얼굴 피부색(그늘 포함)으로 찾아요.
+    sk = _skin_mask(rgb, L, alpha, fh)
+    if sk is None:
+        _dbg['neck_skip'] = 'noskin'
+        return rgb
     ins = np.zeros(len(ts), bool)
-    pi = pts[ok].astype(int); ins[ok] = alpha[pi[:, 1], pi[:, 0]] > 0.5
+    pi = pts[ok].astype(int); ins[ok] = sk[pi[:, 1], pi[:, 0]] > 0
     mid = len(ts) // 2
+    if not ins[mid]:
+        # 비스듬한 얼굴은 턱끝 바로 밑이 목 가운데가 아님 → 가까운 피부 기둥을 찾아요 (얼굴 높이 절반 안에서)
+        near = np.nonzero(ins & (np.abs(ts) < 0.5 * fh))[0]
+        if len(near):
+            mid = int(near[np.argmin(np.abs(near - mid))])
     if ins[mid]:
         a_ = mid
         while a_ > 0 and ins[a_ - 1]: a_ -= 1
@@ -1028,10 +1119,14 @@ def neck(rgb, L, amount, alpha=None):
         while b_ < len(ts) - 1 and ins[b_ + 1]: b_ += 1
         hw = float(np.clip((ts[b_] - ts[a_]) / 2, 0.18 * fh, 0.45 * fh))
         cen = nk + rt * float((ts[a_] + ts[b_]) / 2)
-        if (ts[b_] - ts[a_]) / 2 > 0.6 * fh:           # 목이 아니라 어깨까지 붙어 잡힘 → 얼굴 폭으로 어림
-            hw, cen = 0.3 * fh, nk
+        if (ts[b_] - ts[a_]) / 2 > 0.6 * fh:
+            # 턱 밑이 이미 어깨 폭 = 목이 안 보이는 컷(고개 숙임·머리카락이 덮음). 예전엔 얼굴 폭으로 어림해서
+            # 억지로 넓혔는데, 그러면 목 옆 머리카락이 구불구불 휘어요 → 이 장은 건너뜀
+            _dbg['neck_skip'] = 'wide'
+            return rgb
     else:
-        hw, cen = 0.3 * fh, nk
+        _dbg['neck_skip'] = 'nofind'
+        return rgb
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     u = (xx - cen[0]) * rt[0] + (yy - cen[1]) * rt[1]
     v = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1]
@@ -1048,7 +1143,7 @@ def neck(rgb, L, amount, alpha=None):
     rf = max(1.6 * dmax, 0.04 * fh)
     gon = (L[172][:2] + L[397][:2]).astype(np.float32) / 2
     vg = (xx - gon[0]) * up[0] + (yy - gon[1]) * up[1]
-    wtop = _ss(dist / rf) * _ss((-vg + 0.05 * fh) / (0.12 * fh))
+    wtop = _ss(dist / rf) * _ss((-vg + 0.05 * fh) / (0.3 * fh))      # 턱 옆에서 천천히 시작 (빨리 시작하면 거기 걸친 머리카락이 꺾임)
     # 아래쪽 경계: 목 옆선이 곧게 내려가다 어깨(승모근)로 벌어지기 시작하는 곳부터 서서히 풀어줌.
     # 곧은 목 옆선 위에서 풀면 거기서 다시 꺾이니까, 실루엣이 벌어지는 곳을 찾아서 거기서 풀기.
     yb = None
@@ -1080,6 +1175,12 @@ def neck(rgb, L, amount, alpha=None):
             wu = wu * _ss((np.hypot(xx - hq[0], yy - hq[1]) - r_) / (0.2 * fh))
     except Exception:
         pass
+    # 머리카락은 목 굵게에서 안 움직여요 (목 옆을 덮은 머리카락이 구불구불 휘던 문제)
+    # 그리고 목 옆선이 머리카락에 거의 다 가려 있으면 = 목을 제대로 못 찾은 것 → 이 장은 목 굵게를 건너뛰어요
+    if NECK_HOLD:
+        hold = hair_hold(rgb, alpha, L)
+        if hold is not None:
+            wu = wu * (1 - hold)          # 목 옆에 걸친 머리카락은 제자리
     sc = 1 + amt * wv * wu
     su = u / sc
     px = (xx + (su - u) * rt[0]).astype(np.float32)

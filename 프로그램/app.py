@@ -590,7 +590,7 @@ class Api:
                     _hmod.set_mode(None)
                     _hmod.set_plate(None)
                     c = c_full
-                if gen != self._pgen and not fast:
+                if gen != getattr(self, '_pgen', 0) and not fast:
                     return dict(stale=True)
                 g = c['geo']
                 while len(g) >= 6:
@@ -640,17 +640,7 @@ class Api:
                         r = int(max(st_[i, 2], st_[i, 3]) / 2 + 8 * k)
                         _c.circle(o8, tuple(int(v) for v in cen_[i]), r, (255, 46, 64), max(1, k))
                     out = o8.astype(np.float32) / 255
-            if fx.get('show_mask') and shoulders:
-                # 찾은 어깨 점 표시 (파란 점·선)
-                import cv2 as _cv
-                o8 = (np.clip(out, 0, 1) * 255).astype(np.uint8).copy()
-                t_ = max(2, out.shape[1] // 400)
-                a_, b_ = tuple(map(int, shoulders['l'])), tuple(map(int, shoulders['r']))
-                _cv.line(o8, a_, b_, (10, 132, 255), t_, _cv.LINE_AA)
-                for q_ in (a_, b_):
-                    _cv.circle(o8, q_, t_ * 4, (255, 255, 255), -1, _cv.LINE_AA)
-                    _cv.circle(o8, q_, t_ * 3, (10, 132, 255), -1, _cv.LINE_AA)
-                out = o8.astype(np.float32) / 255
+            # 어깨 점은 화면(바뀐 곳)에서 끌 수 있는 점으로 그려요
             o_im = Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8))
             if o_im.size[0] > maxw:          # 프리셋 썸네일 같은 작은 요청은 결과만 줄여서
                 o_im = o_im.resize((maxw, max(1, round(o_im.size[1] * maxw / o_im.size[0]))), Image.BILINEAR)
@@ -659,7 +649,7 @@ class Api:
             if shoulders:
                 wr = float(rgb.shape[1])
                 shn = [[shoulders['l'][0] / wr, shoulders['l'][1] / wr], [shoulders['r'][0] / wr, shoulders['r'][1] / wr]]
-            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast, sh=shn)
+            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast, sh=shn, sh_unsure=bool(shoulders and shoulders.get('unsure')))
         except Exception as e:
             _log_error('미리보기', e)
             return dict(error=str(e))

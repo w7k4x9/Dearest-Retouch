@@ -122,6 +122,16 @@ def _silhouette(alpha, L):
     return dict(l=tuple(map(float, pl)), r=tuple(map(float, pr)), src='실루엣')
 
 
+def _guess(L, shape):
+    """아무것도 못 찾았을 때 옮기기 시작할 점: 턱 아래 얼굴 1.2배 폭"""
+    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+    fh = float(np.linalg.norm(top - chin)); up = (top - chin) / (fh + 1e-6); rt = np.array([-up[1], up[0]], np.float32)
+    c = chin - up * 0.8 * fh
+    a, b = c - rt * 1.2 * fh, c + rt * 1.2 * fh
+    if a[0] > b[0]: a, b = b, a
+    return dict(l=tuple(map(float, a)), r=tuple(map(float, b)))
+
+
 def _hands(kp, cf):
     """손 보호 구역 [(x, y, 반지름)]: 손 키포인트(21개씩)가 잘 잡힌 손만, 없으면 손목 점"""
     out = []
@@ -155,7 +165,8 @@ def check(sh, L, shape):
     d = (pr - pl) / (span + 1e-6)
     tilt = float(np.degrees(np.arccos(np.clip(abs(d @ rt), 0, 1))))
     tilt_img = float(np.degrees(np.arccos(np.clip(abs(d[0]), 0, 1))))   # 고개만 갸웃한 컷도 있어서 화면 가로와도 비교
-    tilt = min(tilt, tilt_img)
+    if tilt_img > 20:
+        return f'어깨선이 {tilt_img:.0f}° 기울게 잡힘'
     if tilt > 40:
         return f'어깨선이 얼굴에 비해 {tilt:.0f}° 기울게 잡힘'
     if (pl - chin) @ up > -0.05 * fh or (pr - chin) @ up > -0.05 * fh:
@@ -216,12 +227,17 @@ def _find_uncached(rgb, L, alpha):
                 sh = dict(l=tuple(map(float, a)), r=tuple(map(float, b)), src='자세 인식', hands=hands, arms=arms)
                 if check(sh, L, alpha.shape) is None:
                     return sh
+                pose_cand = sh
         except Exception:
             pass
     sh = _silhouette(alpha, L)
     why = check(sh, L, alpha.shape)
     if why is not None:
-        return dict(bad=why)          # 믿을 만한 어깨 점이 없음 → 안전한 방식으로
+        # 믿을 만한 어깨 점이 없음 → 넓히지 않음. 대신 찾은 후보 점은 돌려줘서 '바뀐 곳'에서 직접 옮길 수 있게
+        cand = sh if sh is not None else locals().get('pose_cand')
+        if cand is None:
+            cand = _guess(L, alpha.shape)
+        return dict(bad=why, cand=dict(l=cand['l'], r=cand['r']), hands=hands, arms=arms)
     sh['hands'] = hands
     sh['arms'] = arms
     return sh
