@@ -175,7 +175,9 @@ _find_cache = {}
 def find(rgb, L, alpha):
     import numpy as _np
     try:
-        key = (rgb.shape, _np.round(_np.asarray(L)[[1, 10, 152]], 1).tobytes(), hash(_np.ascontiguousarray(rgb[::7, ::7]).tobytes()))   # 같은 그림일 때만
+        import head as _h
+        same_pic = None if _h._reuse() else hash(_np.ascontiguousarray(rgb[::7, ::7]).tobytes())   # 실제 저장 땐 같은 그림일 때만, 미리보기에선 같은 크기·얼굴이면 재사용
+        key = (rgb.shape, _np.round(_np.asarray(L)[[1, 10, 152]], 1).tobytes(), same_pic)
     except Exception:
         key = None
     if key is not None and key in _find_cache:

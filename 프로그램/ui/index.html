@@ -90,22 +90,29 @@ svg{display:block}
 .toolbar{height:52px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px 0 18px;border-bottom:1px solid var(--line)}
 .ttl{flex:1;min-width:0}
 .ttl b{font-size:13.5px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ttl span{font-size:11.5px;color:var(--text2)}
+.ttl span{font-size:11.5px;color:var(--text2);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stage{flex:1;min-height:0;position:relative;background:var(--canvas);display:grid;place-items:center;overflow:hidden}
-.view{position:absolute;inset:18px;display:grid;place-items:center}
-.pic{position:relative;max-width:100%;max-height:100%;line-height:0}
-.pic img{max-width:100%;max-height:calc(100vh - 52px - 96px - 36px);object-fit:contain;display:block;border-radius:3px;box-shadow:0 2px 12px rgba(0,0,0,.18)}
-.pic .b{position:absolute;inset:0;width:100%;height:100%}
-.divider{position:absolute;top:0;bottom:0;width:0;cursor:ew-resize}
+.view{position:absolute;inset:0}
+/* 확대·이동 되는 보기 칸: 그림은 원본 비율 그대로 칸에 꽉 맞춰서 시작 */
+.vp{position:absolute;inset:0;overflow:hidden}
+.vp.can-pan{cursor:grab}.vp.panning,.vp.panning *{cursor:grabbing !important}
+.vp .pic{position:absolute;left:0;top:0;line-height:0}
+.vp .pic img{position:absolute;inset:0;width:100%;height:100%;display:block;box-shadow:0 2px 12px rgba(0,0,0,.18);-webkit-user-drag:none}
+.vp .pic.px img{image-rendering:pixelated}
+.divider{position:absolute;top:0;bottom:0;width:0;cursor:ew-resize;z-index:2}
 .divider::before{content:"";position:absolute;top:0;bottom:0;left:-.75px;width:1.5px;background:#fff;box-shadow:0 0 4px rgba(0,0,0,.35)}
 .knob{position:absolute;top:50%;left:-15px;width:30px;height:30px;margin-top:-15px;border-radius:50%;background:rgba(255,255,255,.95);box-shadow:0 1px 6px rgba(0,0,0,.3);display:grid;place-items:center;color:#555}
 .divider .hit{position:absolute;top:0;bottom:0;left:-12px;width:24px}
 .tag{position:absolute;top:10px;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;color:#fff;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);line-height:16px;pointer-events:none}
 .tag.l{left:10px}.tag.r{right:10px}
-.side2{display:grid;grid-template-columns:1fr 1fr;gap:14px;width:100%;height:100%;align-items:center}
-.side2 .pic img{max-height:calc(100vh - 52px - 96px - 36px)}
-.side2 figure{position:relative;display:grid;place-items:center;min-width:0;height:100%}
-.side2 .pic img{max-width:100%;max-height:calc(100vh - 52px - 96px - 36px);object-fit:contain}
+.side2{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;gap:2px}
+.side2 .vp{position:relative;inset:auto;min-width:0}
+.tag{z-index:3}
+.zoomctl{position:absolute;left:12px;bottom:10px;z-index:5;display:none;align-items:center;gap:2px;padding:2px;border-radius:9px;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);color:#fff;font-size:11.5px}
+.zoomctl.on{display:flex}
+.zoomctl button{border:0;background:transparent;color:#fff;height:22px;min-width:24px;padding:0 6px;border-radius:7px;cursor:pointer;font-weight:600}
+.zoomctl button:hover{background:rgba(255,255,255,.18)}
+.zoomctl .pct{min-width:46px;font-variant-numeric:tabular-nums}
 .spin{position:absolute;right:16px;bottom:12px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:sp .7s linear infinite;opacity:0;transition:opacity .2s}
 .spin.on{opacity:1}
 .qtag{position:absolute;right:40px;bottom:10px;font-size:11.5px;color:#fff;background:rgba(0,0,0,.45);padding:2px 8px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -116,7 +123,9 @@ svg{display:block}
 .rv-top{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel)}
 .rv-top b{font-size:13.5px}
 .rv-top label{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
-.rv-top input[type=range]{width:110px}
+.rv-top input[type=range]{width:90px}
+.rv-top > *{flex:none;white-space:nowrap}
+.rv-top .hint{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .rv-grid{flex:1;overflow:auto;padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;align-content:start}
 .rv-card{background:var(--panel);border-radius:10px;box-shadow:var(--shadow);padding:6px;cursor:pointer;position:relative}
 .rv-card:hover{outline:2px solid var(--accent)}
@@ -131,9 +140,10 @@ svg{display:block}
 .rd-body figure{position:relative;display:grid;place-items:center;min-height:0;margin:0;background:var(--canvas);border-radius:8px;overflow:hidden}
 .rd-body img{max-width:100%;max-height:100%;object-fit:contain}
 .rd-msg{padding:0 16px 12px;font-size:12px;color:var(--text2);min-height:18px}
-.ed-body{flex:1;display:grid;place-items:center;min-height:0;padding:14px;background:var(--canvas);user-select:none}
-.ed-wrap{position:relative;line-height:0;cursor:none}
-.ed-wrap img{max-width:calc(100vw - 28px);max-height:calc(100vh - 52px - 28px);display:block;pointer-events:none}
+.ed-body{flex:1;position:relative;min-height:0;background:var(--canvas);user-select:none}
+.ed-body .vp{position:absolute;inset:0}
+.ed-wrap{position:absolute;line-height:0;cursor:none}
+.ed-wrap img{width:100%;height:100%;display:block;pointer-events:none}
 .ed-brush{position:absolute;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none}
 .ed-wrap:hover .ed-brush{display:block}
 
@@ -324,6 +334,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
       <div class="cropwrap" id="cropView" style="display:none"></div>
       <div class="namelist" id="nameList"></div>
       <div class="spin" id="spin"></div><div class="qtag" id="qtag"></div>
+      <div class="zoomctl" id="zoomCtl"><button data-z="out" title="축소 (-)">−</button><button class="pct" data-z="fit" title="화면에 맞추기 (0)">100%</button><button data-z="in" title="확대 (+)">+</button><button data-z="fit" title="화면에 맞추기 (0) · 그림 더블클릭으로도 돼요">맞춤</button><button data-z="actual" title="실제 크기 (1)">1:1</button></div>
       <div class="errbar" id="errbar"></div>
     </div>
     <div class="strip" id="strip"></div>
@@ -546,13 +557,14 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
   <div class="rd-msg" id="rdMsg"></div>
 </div>
 <div class="rv" id="ed">
-  <div class="rv-top pywebview-drag-region"><b>손으로 고치기</b><span class="tiny muted">끌면 그 방향으로 밀려요 · 스페이스: 원본 · Ctrl+Z: 되돌리기</span><span style="flex:1"></span>
+  <div class="rv-top pywebview-drag-region"><b>손으로 고치기</b><span class="tiny muted hint" title="왼쪽 버튼으로 끌면 그 방향으로 밀려요&#10;휠: 확대/축소 · 오른쪽(가운데) 버튼으로 끌기: 화면 이동&#10;[ ]: 붓 크기 · 스페이스: 원본 보기 · Ctrl+Z: 되돌리기 · 0: 화면에 맞추기">끌기: 밀기 · 휠: 확대 · 오른쪽 끌기: 이동 · [ ]: 붓 크기 · 스페이스: 원본 · Ctrl+Z: 되돌리기</span>
     <label class="small">붓 크기 <input type="range" id="edSize" min="0.015" max="0.2" step="0.005" value="0.06"></label>
     <label class="small">세기 <input type="range" id="edStr" min="0.1" max="1" step="0.05" value="0.6"></label>
     <label class="small" title="켜면 캐릭터만 움직이고 배경은 그대로 (드러난 곳은 메움)"><input type="checkbox" id="edChar" checked onchange="edRender()"> 캐릭터만</label>
     <button class="btn" onclick="edUndo()">되돌리기</button><button class="btn" onclick="edReset()">처음부터</button>
     <button class="btn" onclick="edClose()">취소</button><button class="btn primary" id="edSaveBtn" onclick="edSave()">저장</button></div>
-  <div class="ed-body"><div class="ed-wrap" id="edWrap"><img id="edImg"><div class="ed-brush" id="edBrush"></div></div></div>
+  <div class="ed-body"><div class="vp" id="edVp"><div class="ed-wrap" id="edWrap"><img id="edImg"><div class="ed-brush" id="edBrush"></div></div></div>
+    <div class="zoomctl on" id="edZoomCtl"><button data-z="out" title="축소 (-)">−</button><button class="pct" data-z="fit" title="화면에 맞추기 (0)">100%</button><button data-z="in" title="확대 (+)">+</button><button data-z="fit" title="화면에 맞추기 (0)">맞춤</button><button data-z="actual" title="실제 크기 (1)">1:1</button></div></div>
   <div class="qtag" id="edTag" style="right:16px;bottom:12px;position:fixed"></div>
 </div>
 <!-- 업데이트 시트 -->
@@ -857,6 +869,7 @@ async function loadStrip(){
   S.files = src ? await api('list_files', src.id) : [];
   $('#ttlName').textContent = src ? src.name : '보정 작업실';
   $('#ttlSub').textContent = src ? `${src.count.toLocaleString()}장 · ${src.path}` : '폴더를 추가해 주세요';
+  $('#ttlSub').title = src ? src.path : '';
   const strip = $('#strip'); strip.innerHTML = '';
   if (io) io.disconnect();
   io = new IntersectionObserver(ents => ents.forEach(async en => {
@@ -871,7 +884,7 @@ async function loadStrip(){
 }
 function selectFile(i){
   if (i < 0 || i >= S.files.length) return;
-  S.cur = Object.assign({i}, S.files[i]); S.before = null;
+  S.cur = Object.assign({i}, S.files[i]); S.before = null; VZ.reset();
   $$('.th').forEach(t => t.classList.toggle('sel', +t.dataset.i === i));
   const t = $(`.th[data-i="${i}"]`); if (t) t.scrollIntoView({block:'nearest', inline:'nearest'});
   if (S.tab === 'crop') loadCrop(); else { requestPreview(true); refreshPresetThumbs(); }
@@ -910,37 +923,128 @@ async function refine(my, path, params, fx){
   if (my !== pgen || r.stale) return;          // 그 사이 또 바꿨으면 버림
   showPreview(r, path); setQ(''); $('#spin').classList.remove('on');
 }
+// ---- 확대·축소·이동 (사진 편집기처럼): 휠 = 마우스 있는 곳 기준 확대/축소, 끌기 = 이동, 더블클릭 = 맞춤↔실제 크기
+// 그림 크기는 미리보기 jpg 해상도와 상관없이 '원본 크기' 기준이라, 빠른 미리보기(작은 그림)여도 칸에 꽉 맞게 보여요.
+function Zoomer(o){
+  const Z = {fit:true, s:1, cx:.5, cy:.5};
+  const pad = o.pad || 0;
+  const fitS = vp => { const [W, H] = o.size(); return Math.max(1e-3, Math.min((vp.clientWidth - pad * 2) / W, (vp.clientHeight - pad * 2) / H)); };
+  Z.fitS = fitS;
+  Z.geom = vp => {
+    const [W, H] = o.size(), s = Z.fit ? fitS(vp) : Z.s, pw = W * s, ph = H * s, vw = vp.clientWidth, vh = vp.clientHeight;
+    let l = vw / 2 - Z.cx * pw, t = vh / 2 - Z.cy * ph;
+    l = pw <= vw ? (vw - pw) / 2 : Math.min(0, Math.max(vw - pw, l));
+    t = ph <= vh ? (vh - ph) / 2 : Math.min(0, Math.max(vh - ph, t));
+    return {s, pw, ph, l, t, vw, vh};
+  };
+  Z.layout = () => {
+    const ps = o.panes(); if (!ps.length || !o.size()) return;
+    let g0 = null;
+    for (const vp of ps){
+      const g = Z.geom(vp), pic = o.pic(vp); g0 = g0 || g;
+      pic.style.left = g.l + 'px'; pic.style.top = g.t + 'px'; pic.style.width = g.pw + 'px'; pic.style.height = g.ph + 'px';
+      pic.classList.toggle('px', g.s * devicePixelRatio > 2.5);
+      vp.classList.toggle('can-pan', g.pw > g.vw + 1 || g.ph > g.vh + 1);
+      if (o.after) o.after(vp, g);
+    }
+    if (!Z.fit){ Z.cx = (g0.vw / 2 - g0.l) / g0.pw; Z.cy = (g0.vh / 2 - g0.t) / g0.ph; }
+    if (o.ui){ const pc = o.ui.querySelector('.pct'); if (pc) pc.textContent = Math.round(g0.s * devicePixelRatio * 100) + '%'; }
+  };
+  Z.zoomTo = (vp, ns, mx, my) => {
+    vp = vp || o.panes()[0]; if (!vp || !o.size()) return;
+    const g = Z.geom(vp); if (mx == null){ mx = g.vw / 2; my = g.vh / 2; }
+    const u = (mx - g.l) / g.pw, v = (my - g.t) / g.ph, fs = fitS(vp), [W, H] = o.size();
+    ns = Math.max(Math.min(fs, 1 / devicePixelRatio) * 0.5, Math.min(16 / devicePixelRatio, ns));
+    if (Math.abs(ns - fs) / fs < 0.04){ Z.fit = true; Z.cx = Z.cy = .5; return Z.layout(); }
+    const pw = W * ns, ph = H * ns, l = mx - u * pw, t = my - v * ph;
+    Z.fit = false; Z.s = ns; Z.cx = (g.vw / 2 - l) / pw; Z.cy = (g.vh / 2 - t) / ph; Z.layout();
+  };
+  Z.step = (f, vp, mx, my) => { vp = vp || o.panes()[0]; if (!vp || !o.size()) return; Z.zoomTo(vp, Z.geom(vp).s * f, mx, my); };
+  Z.fitNow = () => { Z.fit = true; Z.cx = Z.cy = .5; Z.layout(); };
+  Z.actual = (vp, mx, my) => Z.zoomTo(vp, 1 / devicePixelRatio, mx, my);
+  Z.toggle = (vp, mx, my) => {
+    const fs = fitS(vp), one = 1 / devicePixelRatio;
+    if (Z.fit) Z.zoomTo(vp, one > fs * 1.3 ? one : fs * 2.5, mx, my); else Z.fitNow();
+  };
+  Z.reset = () => { Z.fit = true; Z.cx = Z.cy = .5; };
+  Z.bind = vp => {
+    const rel = e => { const r = vp.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    vp.addEventListener('wheel', e => { if (!o.size()) return; e.preventDefault(); const [mx, my] = rel(e);
+      Z.step(Math.pow(1.0018, -Math.max(-300, Math.min(300, e.deltaY))), vp, mx, my); }, {passive:false});
+    if (o.dbl !== false) vp.addEventListener('dblclick', e => { if (!o.size() || (o.noDbl && o.noDbl(e))) return; const [mx, my] = rel(e); Z.toggle(vp, mx, my); });
+    vp.addEventListener('mousedown', e => {
+      if (!o.size() || !o.canPan(e, vp, Z.geom(vp))) return;
+      e.preventDefault();
+      const g = Z.geom(vp), x0 = e.clientX, y0 = e.clientY, cx0 = (g.vw / 2 - g.l) / g.pw, cy0 = (g.vh / 2 - g.t) / g.ph;
+      if (Z.fit){ Z.fit = false; Z.s = g.s; }
+      vp.classList.add('panning');
+      const mv = ev => { Z.cx = cx0 - (ev.clientX - x0) / g.pw; Z.cy = cy0 - (ev.clientY - y0) / g.ph; Z.layout(); };
+      const up = () => { vp.classList.remove('panning'); window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up);
+        if (Math.abs(Z.s - fitS(vp)) / fitS(vp) < 0.04 && !vp.classList.contains('can-pan')) Z.fitNow(); };
+      window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    });
+    vp.addEventListener('contextmenu', e => e.preventDefault());
+  };
+  if (o.ui) o.ui.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+    const k = b.dataset.z; if (k === 'in') Z.step(1.25); else if (k === 'out') Z.step(0.8); else if (k === 'fit') Z.fitNow(); else if (k === 'actual') Z.actual(); });
+  Z.key = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.key === '+' || e.key === '=') Z.step(1.25); else if (e.key === '-' || e.key === '_') Z.step(0.8);
+    else if (e.key === '0') Z.fitNow(); else if (e.key === '1') Z.actual(); else return false;
+    return true;
+  };
+  return Z;
+}
+const VZ = Zoomer({
+  pad: 14, panes: () => $$('#view .vp'), pic: vp => vp.querySelector('.pic'), ui: $('#zoomCtl'),
+  size: () => (S.size && S.size[0] ? S.size : null),
+  after: (vp, g) => { if (vp.dataset.k === 'split') placeSplit(vp, g); },
+  // 분할 보기에서 그림이 칸 안에 다 보일 땐 아무 데나 끌어도 나누는 선이 움직이고, 확대했을 땐 끌면 화면 이동
+  canPan: (e, vp, g) => {
+    if (S.picking) return false;
+    if (e.button === 1 || e.button === 2) return true;
+    if (e.button !== 0 || e.target.closest('.divider')) return false;
+    const pannable = g.pw > g.vw + 1 || g.ph > g.vh + 1;
+    if (vp.dataset.k === 'split' && !pannable){ splitDrag(vp, e); return false; }
+    return pannable;
+  },
+  noDbl: () => !!S.picking,
+});
+const KNOB = `<div class="divider"><div class="hit"></div><div class="knob"><svg width="14" height="10" viewBox="0 0 14 10"><path d="M4.5 1.5L1 5l3.5 3.5M9.5 1.5L13 5l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>`;
 function drawView(){
   const v = $('#view'), B = S.before, A = S.after; if (!A) return;
-  const showA = S.holdOrig ? B : A;
-  if (S.view === 'side'){
-    v.innerHTML = `<div class="side2"><figure><div class="pic"><img src="${B}"><span class="tag l">원본</span></div></figure><figure><div class="pic"><img src="${showA}"><span class="tag l">보정</span></div></figure></div>`;
-  } else if (S.view === 'after'){
-    v.innerHTML = `<div class="pic"><img src="${showA}"><span class="tag l">${S.holdOrig?'원본':'보정'}</span></div>`;
-  } else {
-    if (!v.querySelector('.pic.split')){
-      v.innerHTML = `<div class="pic split"><img class="a"><img class="b"><span class="tag l">원본</span><span class="tag r">보정</span>
-        <div class="divider"><div class="hit"></div><div class="knob"><svg width="14" height="10" viewBox="0 0 14 10"><path d="M4.5 1.5L1 5l3.5 3.5M9.5 1.5L13 5l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div></div>`;
-      bindDivider(v.querySelector('.pic'));
-    }
-    const pic = v.querySelector('.pic');
-    pic.querySelector('.a').src = showA; pic.querySelector('.b').src = B;
-    placeSplit(pic);
+  const showA = S.holdOrig ? B : A, mode = S.view === 'side' || S.view === 'after' ? S.view : 'split';
+  if (v.dataset.mode !== mode || !v.querySelector('.vp')){
+    v.dataset.mode = mode;
+    if (mode === 'side') v.innerHTML = `<div class="side2"><div class="vp" data-k="b"><div class="pic"><img class="b"></div><span class="tag l">원본</span></div><div class="vp" data-k="a"><div class="pic"><img class="a"></div><span class="tag l">보정</span></div></div>`;
+    else if (mode === 'after') v.innerHTML = `<div class="vp" data-k="a"><div class="pic"><img class="a"></div><span class="tag l" id="afterTag">보정</span></div>`;
+    else { v.innerHTML = `<div class="vp" data-k="split"><div class="pic split"><img class="a"><img class="b" style="position:absolute;inset:0"></div><span class="tag l">원본</span><span class="tag r">보정</span>${KNOB}</div>`; bindDivider(v.querySelector('.vp')); }
+    v.querySelectorAll('.vp').forEach(VZ.bind);
   }
+  v.querySelectorAll('img.a').forEach(i => { if (i.getAttribute('src') !== showA) i.src = showA; });
+  v.querySelectorAll('img.b').forEach(i => { if (i.getAttribute('src') !== B) i.src = B; });
+  const t = $('#afterTag'); if (t) t.textContent = S.holdOrig ? '원본' : '보정';
+  $('#zoomCtl').classList.add('on');
+  VZ.layout();
 }
-function placeSplit(pic){
-  const s = S.holdOrig ? 1 : S.split;
-  pic.querySelector('.b').style.clipPath = `inset(0 ${(1 - s) * 100}% 0 0)`;
-  pic.querySelector('.divider').style.left = (s * 100) + '%';
-  pic.querySelector('.divider').style.display = S.holdOrig ? 'none' : '';
+function placeSplit(vp, g){
+  g = g || VZ.geom(vp);
+  const x0 = Math.max(0, g.l), x1 = Math.min(g.vw, g.l + g.pw);
+  const x = S.holdOrig ? x1 : x0 + S.split * (x1 - x0);
+  vp.querySelector('.b').style.clipPath = `inset(0 ${Math.max(0, g.pw - (x - g.l))}px 0 0)`;
+  const d = vp.querySelector('.divider'); d.style.left = x + 'px'; d.style.display = S.holdOrig ? 'none' : '';
 }
-function bindDivider(pic){
-  let drag = false;
-  const move = e => { if (!drag) return; const r = pic.getBoundingClientRect();
-    S.split = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); placeSplit(pic); };
-  pic.addEventListener('mousedown', e => { if (S.picking) return; drag = true; move(e); });
-  window.addEventListener('mousemove', move); window.addEventListener('mouseup', () => drag = false);
+function splitDrag(vp, e){
+  const move = ev => { const g = VZ.geom(vp), r = vp.getBoundingClientRect();
+    const x0 = Math.max(0, g.l), x1 = Math.min(g.vw, g.l + g.pw);
+    S.split = Math.max(0, Math.min(1, (ev.clientX - r.left - x0) / Math.max(1, x1 - x0))); placeSplit(vp, g); };
+  const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+  move(e); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
 }
+function bindDivider(vp){
+  vp.querySelector('.divider').addEventListener('mousedown', e => { if (S.picking || e.button !== 0) return; e.preventDefault(); e.stopPropagation(); splitDrag(vp, e); });
+}
+new ResizeObserver(() => VZ.layout()).observe($('#stage'));
 function syncView(){ $$('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view)); $('#view').innerHTML = ''; drawView(); }
 $$('#viewSeg button').forEach(b => b.onclick = () => { S.view = b.dataset.v; syncView(); saveLast(); });
 
@@ -1323,7 +1427,9 @@ async function openEditor(){
   $('#ed').classList.add('on'); $('#edTag').textContent = '그림 여는 중…'; $('#edTag').classList.add('on');
   ED.strokes = []; ED.after = null;
   const r = await api('edit_open', RV.cur);
-  ED.before = r.before; $('#edImg').src = r.before; $('#edTag').classList.remove('on');
+  ED.before = r.before; ED.size = r.w && r.h ? [r.w, r.h] : null; EZ.reset();
+  const im = $('#edImg'); im.onload = () => { if (!ED.size) ED.size = [im.naturalWidth, im.naturalHeight]; EZ.layout(); im.onload = null; };
+  im.src = r.before; $('#edTag').classList.remove('on');
 }
 function edFlat(){ return ED.strokes.flat(); }
 async function edRender(){
@@ -1349,6 +1455,14 @@ async function edSave(){
   $('#rdMsg').textContent = '손으로 고친 걸 결과 파일에 저장했어요.';
   const it = RV.items.find(x => x.i === RV.cur); if (it) it.edited = 'manual';
 }
+const EZ = Zoomer({
+  pad: 14, panes: () => [$('#edVp')], pic: vp => $('#edWrap'), ui: $('#edZoomCtl'),
+  size: () => ED.size || null, dbl: false,
+  canPan: e => e.button === 1 || e.button === 2,     // 왼쪽 = 붓, 오른쪽·가운데 버튼 = 화면 이동
+  after: () => { const br = $('#edBrush'); if (br.style.width) br.style.width = br.style.height = 2 * (+$('#edSize').value) * $('#edImg').getBoundingClientRect().width + 'px'; },
+});
+EZ.bind($('#edVp'));
+new ResizeObserver(() => { if ($('#ed').classList.contains('on')) EZ.layout(); }).observe($('#ed'));
 (function bindEditor(){
   const wrap = $('#edWrap'), img = $('#edImg'), br = $('#edBrush');
   const pos = e => { const r = img.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width, r]; };
@@ -1362,14 +1476,16 @@ async function edSave(){
   });
   wrap.addEventListener('mousedown', e => { if (e.button !== 0) return; const [x, y] = pos(e); ED.drag = {last:[x, y], segs:[]}; e.preventDefault(); });
   window.addEventListener('mouseup', () => { if (!ED.drag) return; const segs = ED.drag.segs; ED.drag = null; if (segs.length){ ED.strokes.push(segs); edRender(); } });
-  wrap.addEventListener('wheel', e => { e.preventDefault(); const s = $('#edSize'); s.value = Math.max(+s.min, Math.min(+s.max, +s.value * (e.deltaY < 0 ? 1.1 : 0.9))); sizeBrush(); }, {passive:false});
   $('#edSize').addEventListener('input', sizeBrush);
+  window.edBrushStep = f => { const s = $('#edSize'); s.value = Math.max(+s.min, Math.min(+s.max, +s.value * f)); sizeBrush(); };
 })();
 document.addEventListener('keydown', e => {
   if (!$('#ed').classList.contains('on')) return;
   if (e.code === 'Space' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); ED.hold = true; $('#edImg').src = ED.before; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z'){ e.preventDefault(); edUndo(); }
   if (e.key === 'Escape') edClose();
+  if (e.key === '[' || e.key === ']'){ e.preventDefault(); edBrushStep(e.key === ']' ? 1.15 : 0.87); }
+  if (e.target.type !== 'range' && EZ.key(e)) e.preventDefault();
 }, true);
 document.addEventListener('keyup', e => {
   if (!$('#ed').classList.contains('on')) return;
@@ -1389,6 +1505,7 @@ document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
   if (document.querySelector('.rv.on')) return;
   if (e.code === 'Space' && !e.repeat && S.cur && S.tab === 'fix'){ e.preventDefault(); S.holdOrig = true; drawView(); }
+  if (S.cur && S.tab === 'fix' && e.target.type !== 'range' && VZ.key(e)) e.preventDefault();
   if (e.key === 'ArrowRight' && S.cur){ e.preventDefault(); selectFile(S.cur.i + 1); }
   if (e.key === 'ArrowLeft' && S.cur){ e.preventDefault(); selectFile(S.cur.i - 1); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o'){ e.preventDefault(); addFolder(); }

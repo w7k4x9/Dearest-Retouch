@@ -23,6 +23,49 @@ def _fast():
     return getattr(_mode, 'v', None) == 'fast'
 
 
+def _reuse():
+    """미리보기(빠른·정밀 둘 다): 처음에 오린 캐릭터·찾은 어깨·머리 범위를 다시 계산하지 않고 재사용"""
+    return getattr(_mode, 'v', None) in ('fast', 'preview')
+
+
+def _cheap_fill():
+    """AI(LaMa) 대신 주변 색으로 메우기: 빠른 미리보기, 그리고 그래픽카드가 꺼져 있을 때의 정밀 미리보기
+    (CPU 로 LaMa 를 돌리면 한 번에 수 초~수십 초라 미리보기가 컴퓨터를 붙잡아요. 실제 저장은 항상 AI 로 메움)"""
+    m = getattr(_mode, 'v', None)
+    if m == 'fast':
+        return True
+    if m == 'preview':
+        try:
+            import gpu
+            return not gpu.USE
+        except Exception:
+            return True
+    return False
+
+
+def _pushpull(rgb, mask, unknown=None):
+    """빈 곳을 주변 색으로 매끈하게 메움 (피라미드 방식, 아주 빠름). unknown: 색을 가져오면 안 되는 곳(캐릭터)"""
+    w = (~(mask if unknown is None else (mask | unknown))).astype(np.float32)
+    lv = []
+    c = rgb.astype(np.float32) * w[..., None]
+    ww = w
+    while min(c.shape[:2]) > 4:
+        lv.append((c, ww))
+        H, W = c.shape[:2]
+        size = ((W + 1) // 2, (H + 1) // 2)
+        c = cv2.resize(c, size, interpolation=cv2.INTER_AREA)
+        ww = cv2.resize(ww, size, interpolation=cv2.INTER_AREA)
+    col = c / np.maximum(ww, 1e-6)[..., None]
+    for c_l, w_l in reversed(lv):
+        up = cv2.resize(col, (c_l.shape[1], c_l.shape[0]), interpolation=cv2.INTER_LINEAR)
+        known = c_l / np.maximum(w_l, 1e-6)[..., None]
+        a = np.clip(w_l * 1.0, 0, 1)[..., None]
+        col = known * a + up * (1 - a)
+    res = rgb.copy()
+    res[mask] = np.clip(col[mask], 0, 1)
+    return res
+
+
 def available():
     return os.path.exists(SEG_MODEL) and os.path.exists(LAMA_MODEL)
 
@@ -79,8 +122,8 @@ def segment(rgb_u8, size=1024):
     """캐릭터 알파 (H,W) float 0..1"""
     h, w = rgb_u8.shape[:2]
     a0 = getattr(_mode, 'alpha', None)
-    if _fast() and a0 is not None and a0.shape == (h, w):
-        return a0                      # 빠른 미리보기: 처음에 오린 것 재사용
+    if _reuse() and a0 is not None and a0.shape == (h, w):
+        return a0                      # 미리보기: 처음에 오린 것 재사용
     r = size / max(h, w); nh, nw = int(h * r), int(w * r)
     img = np.zeros((size, size, 3), np.float32)
     ph, pw = (size - nh) // 2, (size - nw) // 2
@@ -94,11 +137,8 @@ def inpaint(rgb, mask):
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
         return rgb
-    if _fast():                        # 빠른 미리보기: AI 대신 주변 색으로 메움
-        u8 = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)
-        f = cv2.inpaint(u8, mask.astype(np.uint8), 5, cv2.INPAINT_TELEA).astype(np.float32) / 255
-        res = rgb.copy(); res[mask] = f[mask]
-        return res
+    if _cheap_fill():                  # 미리보기: AI 대신 주변 색으로 메움
+        return _pushpull(rgb, mask.astype(bool))
     h, w = mask.shape
     x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
     side = int(max(x1 - x0, y1 - y0) * 1.6) + 32
@@ -216,7 +256,21 @@ def _hair_match(rgb, alpha, sure_top, body):
     return cv2.morphologyEx(m.astype(np.float32), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
 
 
+_wm_cache = {}
+
+
 def weight_map(shape, L, rgb=None, alpha=None):
+    if _reuse():
+        key = (shape, np.round(np.asarray(L)[[1, 10, 152]], 1).tobytes(), rgb is not None, alpha is not None)
+        if key not in _wm_cache:
+            if len(_wm_cache) > 8:
+                _wm_cache.clear()
+            _wm_cache[key] = _weight_map(shape, L, rgb, alpha)
+        return _wm_cache[key]
+    return _weight_map(shape, L, rgb, alpha)
+
+
+def _weight_map(shape, L, rgb=None, alpha=None):
     """머리 전체(얼굴+머리카락) = 1 로 똑같이 줄이고, 목 쪽으로만 서서히 0. 어깨·옷·손은 최대한 0.
     - 확실한 구역: 눈썹 위로는 옆으로 넓게, 그 아래는 얼굴·귀 폭까지
     - 애매한 구역(얼굴 옆 ~ 턱 아래 옆): 정수리 머리카락과 같은 색만 포함 (긴 옆머리 O, 어깨·옷깃 X)"""
@@ -422,7 +476,10 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
         if _CLEAN_PLATE:
             # 움직인 근처의 캐릭터 자리를 통째로 지운 '빈 배경'을 만들고 그 위에 옮긴 캐릭터를 올림 → 머리카락이 번지지 않음
             hole = hole | ((cv2.dilate(old_c.astype(np.uint8), ker) > 0) & moved_zone)
-        if tiled and _FILL_WIN and getattr(_mode, 'v', None) is None:   # 조각내 선명하게 메우기는 실제 저장 때만
+        if _cheap_fill():
+            # 빠른 메우기: 순수 배경 색만 끌어와서 메움 (캐릭터 색이 섞이면 옛 머리 모양이 '유령'처럼 남음)
+            plate = _pushpull(rgb, hole, cv2.dilate((m > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        elif tiled and _FILL_WIN and getattr(_mode, 'v', None) is None:   # 조각내 선명하게 메우기는 실제 저장 때만
             plate = inpaint_tiled(rgb, hole, win=_FILL_WIN)
         else:
             plate = inpaint(rgb, hole)
@@ -441,6 +498,9 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
     # 움직이지 않은 곳(과 메운 곳 밖)은 원본 픽셀 그대로
     touched = (moved_zone | gap).astype(np.float32)
     touched = cv2.GaussianBlur(touched, (0, 0), 1.5)[..., None]
+    if _reuse():
+        # 미리보기: 오려내기를 다시 돌리지 않는 대신, 옮긴 캐릭터 모양으로 오린 영역도 같이 옮겨 둠 (다음 단계·배경 흐림이 씀)
+        _mode.alpha = (m * (1 - touched[..., 0]) + wa * touched[..., 0]).astype(np.float32)
     return np.clip(rgb * (1 - touched) + out * touched, 0, 1)
 
 

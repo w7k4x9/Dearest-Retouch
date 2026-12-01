@@ -759,7 +759,7 @@ class Api:
             _log_error('다시 처리', e)
             return dict(ok=False, why=str(e))
 
-    def edit_open(self, i, maxw=1100):
+    def edit_open(self, i, maxw=1600):
         """손으로 고치기 시작: 보정된 결과 그림을 열고 캐릭터를 한 번 오려 둠"""
         import head
         it = self._settings['last_run']['items'][int(i)]
@@ -931,6 +931,33 @@ def _round_corners(win):
         pass
 
 
+def _fit_to_screen(win):
+    """창이 화면(작업 표시줄 뺀 영역)보다 크면 줄이고 가운데로. 125~150% 배율 노트북에서 아래가 잘리던 문제"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        hwnd = wintypes.HWND(int(str(win.native.Handle.ToInt64())))
+
+        class MI(ctypes.Structure):
+            _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT), ('rcWork', wintypes.RECT), ('dwFlags', wintypes.DWORD)]
+        u32.MonitorFromWindow.restype = wintypes.HMONITOR
+        mon = u32.MonitorFromWindow(hwnd, 2)                  # MONITOR_DEFAULTTONEAREST
+        mi = MI(); mi.cbSize = ctypes.sizeof(MI)
+        if not u32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            return
+        wk = mi.rcWork
+        ww, wh = wk.right - wk.left, wk.bottom - wk.top
+        r = wintypes.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
+        w, h = r.right - r.left, r.bottom - r.top
+        nw, nh = min(w, int(ww * 0.96)), min(h, int(wh * 0.96))
+        x = wk.left + (ww - nw) // 2
+        y = wk.top + (wh - nh) // 2
+        u32.SetWindowPos(hwnd, None, x, y, nw, nh, 0x0014)   # SWP_NOZORDER | SWP_NOACTIVATE
+    except Exception as e:
+        _log_error('창 크기 맞추기', e)
+
+
 def _crash_log():
     """갑자기 꺼질 때(파이썬 밖에서 터지는 오류 포함) 원인을 오류.log 에 남김"""
     try:
@@ -960,7 +987,7 @@ def main():
     from webview.dom import DOMEventHandler
     api = Api()
     win = webview.create_window('보정 작업실', os.path.join(HERE, 'ui', 'index.html'), js_api=api,
-                                width=1360, height=860, min_size=(980, 640), frameless=True, easy_drag=False,
+                                width=1360, height=860, min_size=(900, 560), frameless=True, easy_drag=False,
                                 background_color='#ECECEC', text_select=False,
                                 hidden=(sys.platform == 'win32'))
     api._win = win
@@ -982,6 +1009,7 @@ def main():
                 _tag_window(w)
                 _set_icon(w)
                 _round_corners(w)
+                _fit_to_screen(w)
             finally:
                 w.show()
         else:
