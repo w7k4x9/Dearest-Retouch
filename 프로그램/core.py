@@ -323,17 +323,17 @@ class Engine:
         mode, version = opts.get('mode', 'new'), opts.get('version', '1.0.0')
         fast = opts.get('fast', True)
         do_grade = not is_identity(p)
-        do_nose = bool(opts.get('nose')) and nose_available()
+        do_nose_g = bool(opts.get('nose')) and nose_available()
         n_amt, n_sens = float(opts.get('nose_amt', 1.0)), float(opts.get('nose_sens', 1.0))
-        do_head = bool(opts.get('head')) and float(opts.get('head_amt', 0)) > 0 and head_available()
+        do_head_g = bool(opts.get('head')) and float(opts.get('head_amt', 0)) > 0 and head_available()
         fsv = [float(opts.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
-        do_face = bool(opts.get('faceshape')) and any(abs(x_) > 0.001 for x_ in fsv)
-        do_neck = bool(opts.get('neck')) and float(opts.get('neck_amt', 0)) > 0 and head_available()
+        do_face_g = bool(opts.get('faceshape')) and any(abs(x_) > 0.001 for x_ in fsv)
+        do_neck_g = bool(opts.get('neck')) and float(opts.get('neck_amt', 0)) > 0 and head_available()
         nk_amt = float(opts.get('neck_amt', 0.2))
         h_amt = float(opts.get('head_amt', 0.08))
         h_fill = opts.get('head_fill', True) is not False
         h_top = float(opts.get('head_top', 0.15))
-        do_widen = bool(opts.get('widen')) and float(opts.get('widen_amt', 0)) > 0 and head_available()
+        do_widen_g = bool(opts.get('widen')) and float(opts.get('widen_amt', 0)) > 0 and head_available()
         w_amt = float(opts.get('widen_amt', 0.08))
         do_bg = bool(opts.get('bg')) and head_available() and (float(opts.get('bg_blur', 0)) > 0 or float(opts.get('bg_desat', 0)) > 0)
         bg_blur, bg_desat = float(opts.get('bg_blur', 0.5)), float(opts.get('bg_desat', 0.25))
@@ -398,8 +398,11 @@ class Engine:
         inflight = threading.Semaphore(4)       # 메모리 보호: 동시에 처리 중인 장 수 제한
         u = self.upscaler() if upscale else None
 
+        per_image = opts.get('per_image') or {}
+
         def loader(src):
             im, meta = open_image(src)
+            pi = per_image.get(src) or {}
             L = 'auto'
             prof = None
             al = None
@@ -409,6 +412,9 @@ class Engine:
                 prof = colors.get(who) if who else None
             nm = os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src))
             im0 = im
+            off = bool(pi.get('off'))
+            do_nose, do_head, do_face, do_neck = (False, False, False, False) if off else (do_nose_g, do_head_g, do_face_g, do_neck_g)
+            do_widen = False if (off or pi.get('widen_off')) else do_widen_g
             if do_nose or do_head or do_widen or prof or do_face or do_neck:
                 import face
                 L = face.landmarks(im.convert('RGB'))
@@ -460,11 +466,19 @@ class Engine:
                         stats['nose_noface'] += 1; stats['noface_files'].append(os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src)))
             if do_widen and L is not None:
                 import head
-                im, stt = head.widen_pil(im, w_amt, L, al)
+                im, stt = head.widen_pil(im, w_amt, L, al, sh_fix=pi.get('sh'))
+                al = None
                 if stt == 'done' or stt.startswith('warn:'):
                     with lock: stats['widen_done'] += 1
                 if stt.startswith('warn:'):
                     with lock: stats['review'].append(f'{nm} — 어깨: {stt[5:]}')
+            import touch
+            if touch.has_ops(pi):
+                # 이 장 손보기(핀·밀기·광택 지우개)
+                rgbt = np.asarray(im.convert('RGB'), np.float32) / 255.0
+                res = Image.fromarray((touch.apply(rgbt, pi, al) * 255 + 0.5).astype(np.uint8))
+                if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
+                im = res
             if do_bg:
                 # 배경 흐림(인물 모드): 지금 그림에서 인물을 오려서 배경만 흐리게
                 import head as _hd, depth

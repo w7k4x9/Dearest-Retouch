@@ -537,7 +537,7 @@ def brush_apply(rgb, alpha, strokes, char_only=True):
     return _composite(rgb.astype(np.float32), alpha, mx, my, None, fh=0.2 * min(h, w))
 
 
-def widen(rgb, L, amount, alpha=None):
+def widen(rgb, L, amount, alpha=None, sh_fix=None):
     """어깨 넓히기. amount 0..0.3. 얼굴·머리는 그대로.
     어깨 점(자세 인식 AI → 없으면 실루엣)을 찾아서, 어깨선 방향으로(몸이 기울면 기운 대로),
     목에 이어진 그 캐릭터 몸만 넓혀요. 넓어지며 드러난 틈만 AI 로 메워요."""
@@ -551,6 +551,10 @@ def widen(rgb, L, amount, alpha=None):
     fh = float(np.linalg.norm(chin - top))
     up = (top - chin) / (fh + 1e-6)
     sh = shoulder.find(rgb, L, alpha)
+    if sh_fix:
+        # 사용자가 그림에서 직접 옮긴 어깨 점 (가로 길이로 나눈 비율 좌표)
+        fl, fr = [(float(q[0]) * w, float(q[1]) * w) for q in sh_fix[:2]]
+        sh = dict({k: v for k, v in (sh or {}).items() if k != 'bad'}, l=fl, r=fr, src='직접')
     warn = None
     if sh is not None and 'bad' in sh:
         warn = sh['bad'] + ' → 얼굴 아래를 가로로만 넓힘'
@@ -679,7 +683,7 @@ def widen(rgb, L, amount, alpha=None):
     return out, dict(alpha=alpha, shoulders=sh, warn=warn)
 
 
-def widen_pil(im, amount, L=None, alpha=None):
+def widen_pil(im, amount, L=None, alpha=None, sh_fix=None):
     import face
     from PIL import Image as _I
     rgb_im = im.convert('RGB')
@@ -687,7 +691,7 @@ def widen_pil(im, amount, L=None, alpha=None):
         L = face.landmarks(rgb_im)
     if L is None:
         return im, 'noface'
-    out, info = widen(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha)
+    out, info = widen(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha, sh_fix=sh_fix)
     res = _I.fromarray((out * 255 + 0.5).astype(np.uint8))
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
@@ -783,9 +787,17 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
     su, sv = du * g, dv * g
     # 머리카락이 화면 위 테두리에 닿아 잘린 컷은 정수리를 누르지 않아요 (누르면 잘린 머리 끝이 일자로 드러남)
-    if crown > 0.001 and alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 0.02 * fh):
-        crown = 0.0
-    if crown > 0.001:
+    cut_top = crown > 0.001 and alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 0.02 * fh)
+    if cut_top:
+        # 머리카락이 위 테두리에서 잘린 컷: 위로는 못 누르니(잘린 끝이 일자로 드러남) 이마선 위 머리의 '옆 부피'를 안쪽으로 모아요
+        tp = float(np.clip(crown, 0, 0.45))
+        d0 = (fh - cv) * k
+        ramp = _ss((dv - d0 + 0.1 * fh) / (0.35 * fh))
+        te = min(tp * 0.6, 0.18)
+        # 머리 폭 안은 가운데로 비례해서 모으고, 그 바깥은 같은 만큼 평행이동(늘어나거나 접히지 않게), 멀리 가면 서서히 0
+        far = 1 - _ss((np.abs(du) - a) / (1.5 * fh))
+        su = su + te * np.clip(du, -a, a) * far * ramp
+    elif crown > 0.001:
         # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
         tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
         tp = float(np.clip(crown * tall, 0, 0.45))
@@ -819,7 +831,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
             px = xx + (px - xx) * gate
             py = yy + (py - yy) * gate
         out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
-        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
+        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True, crown=('side' if cut_top else 'down') if crown > 0.001 else None)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),

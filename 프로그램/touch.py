@@ -1,0 +1,110 @@
+"""이 장 손보기: 핀(퍼펫 워프)·밀기 붓·광택 지우개.
+좌표는 모두 '가로 길이로 나눈 비율'이라 미리보기(작은 그림)와 실제 저장(원본 크기)에 똑같이 들어가요.
+
+per = {
+  'pins':  [[sx, sy, dx, dy], ...]   핀: 원래 자리(s) → 옮긴 자리(d). 안 옮긴 핀은 그 자리를 붙잡아 둠
+  'push':  [[x, y, dx, dy, r, s], ...] 밀기 붓 자국 (head.brush_field 와 같은 형식)
+  'erase': [[x, y, r], ...]           광택 지우개 (칠한 곳을 주변 색으로 메움)
+  'char':  True                       켜면 캐릭터만 움직이고 배경은 그대로 (드러난 곳만 메움)
+  'off': bool, 'widen_off': bool, 'sh': [[lx, ly], [rx, ry]]   → app/core 쪽에서 씀
+}
+"""
+import numpy as np
+import cv2
+
+
+def has_ops(per):
+    return bool(per) and bool(per.get('pins') or per.get('push') or per.get('erase'))
+
+
+def _moved_pins(pins):
+    return [p for p in (pins or []) if abs(p[0] - p[2]) + abs(p[1] - p[3]) > 1e-5]
+
+
+def pin_map(h, w, pins, step=8):
+    """핀 → 역매핑(mx, my). 강체 MLS(moving least squares): 핀 사이가 고무판처럼 이어서 휘어요 (빈자리·접힘 없음).
+    그림 테두리는 고정 핀으로 붙잡아서, 핀 하나만 끌어도 그림 전체가 미끄러지지 않게."""
+    if not _moved_pins(pins):
+        return None
+    P, Q = [], []
+    for sx, sy, dx, dy in pins:
+        P.append(complex(dx * w, dy * w)); Q.append(complex(sx * w, sy * w))
+    for fx_ in (0, 0.25, 0.5, 0.75, 1):
+        for fy_ in (0, 1):
+            P.append(complex(fx_ * (w - 1), fy_ * (h - 1))); Q.append(P[-1])
+            P.append(complex(fy_ * (w - 1), fx_ * (h - 1))); Q.append(P[-1])
+    P = np.array(P, np.complex128); Q = np.array(Q, np.complex128)
+    gy, gx = np.mgrid[0:h + step:step, 0:w + step:step].astype(np.float64)
+    V = (gx + 1j * gy).ravel()
+    d2 = np.abs(V[:, None] - P[None, :]) ** 2
+    W = 1.0 / (d2 + 1.0)
+    sw = W.sum(1)
+    ps = (W * P[None, :]).sum(1) / sw
+    qs = (W * Q[None, :]).sum(1) / sw
+    ph = P[None, :] - ps[:, None]
+    qh = Q[None, :] - qs[:, None]
+    A = (W * np.conj(ph) * qh).sum(1)
+    A = A / np.maximum(np.abs(A), 1e-9)          # 강체(회전+이동만): 늘어나거나 찌그러지지 않게
+    F = qs + (V - ps) * A
+    gh, gw = gx.shape
+    mx = cv2.resize(F.real.reshape(gh, gw).astype(np.float32), (gw * step, gh * step), interpolation=cv2.INTER_LINEAR)[:h, :w]
+    my = cv2.resize(F.imag.reshape(gh, gw).astype(np.float32), (gw * step, gh * step), interpolation=cv2.INTER_LINEAR)[:h, :w]
+    return np.ascontiguousarray(mx), np.ascontiguousarray(my)
+
+
+def geometry_map(h, w, per):
+    """핀 → 밀기 붓 순서로 합친 역매핑 하나 (한 번만 합성하니 빠르고 덜 뭉개짐)"""
+    import head
+    pm = pin_map(h, w, per.get('pins'))
+    push = per.get('push') or []
+    if not push:
+        return pm
+    bx, by = head.brush_field(h, w, push)
+    if pm is None:
+        return bx, by
+    mx = cv2.remap(pm[0], bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    my = cv2.remap(pm[1], bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return mx, my
+
+
+def erase(rgb, dabs):
+    """광택 지우개: 칠한 곳을 둘레 색으로 메우고 가장자리는 부드럽게 섞음"""
+    if not dabs:
+        return rgb
+    h, w = rgb.shape[:2]
+    m = np.zeros((h, w), np.uint8)
+    for x, y, r in dabs:
+        cv2.circle(m, (int(round(x * w)), int(round(y * w))), max(1, int(round(r * w))), 255, -1, cv2.LINE_AA)
+    ys, xs = np.nonzero(m)
+    if len(xs) == 0:
+        return rgb
+    pad = 12 + int(max(r for _, _, r in dabs) * w)
+    x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + pad + 1)
+    y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + pad + 1)
+    sub = (np.clip(rgb[y0:y1, x0:x1], 0, 1) * 255 + 0.5).astype(np.uint8)
+    mk = (m[y0:y1, x0:x1] > 0).astype(np.uint8) * 255
+    fill = cv2.inpaint(sub, cv2.dilate(mk, np.ones((3, 3), np.uint8)), 5, cv2.INPAINT_TELEA).astype(np.float32) / 255
+    fill = cv2.GaussianBlur(fill, (0, 0), 1.2)           # 메운 자리 결 정리
+    a = cv2.GaussianBlur(m[y0:y1, x0:x1].astype(np.float32) / 255, (0, 0), 1.5)[..., None]
+    out = rgb.copy()
+    out[y0:y1, x0:x1] = rgb[y0:y1, x0:x1] * (1 - a) + fill * a
+    return out
+
+
+def apply(rgb, per, alpha=None):
+    """rgb float 0..1. alpha 가 있고 per['char'] 가 켜져 있으면 캐릭터만 움직임"""
+    if not has_ops(per):
+        return rgb
+    import head
+    h, w = rgb.shape[:2]
+    g = geometry_map(h, w, per)
+    out = rgb
+    if g is not None:
+        mx, my = g
+        if per.get('char', True) is not False and head.available():
+            if alpha is None or alpha.shape != (h, w):
+                alpha = head.segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+            out = head._composite(rgb.astype(np.float32), alpha, mx, my, None, fh=0.2 * min(h, w))
+        else:
+            out = cv2.remap(rgb.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    return np.clip(erase(out, per.get('erase')), 0, 1)

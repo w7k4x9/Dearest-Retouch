@@ -105,6 +105,22 @@ class Api:
         except Exception: pass
         return dict(ok=True, device=self.device())
 
+    def per_get(self, path):
+        return (self._settings.get('per') or {}).get(path)
+
+    def per_set(self, path, data):
+        """이 장 손보기 내용 저장 (처리할 때 그 장에만 들어감). 비어 있으면 지움"""
+        d = self._settings.setdefault('per', {})
+        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'off', 'widen_off', 'sh')):
+            d[path] = data
+        else:
+            d.pop(path, None)
+        self._write()
+        return sorted(d.keys())
+
+    def per_list(self):
+        return sorted((self._settings.get('per') or {}).keys())
+
     def save_last(self, data):
         self._settings['last'] = data
         self._write()
@@ -457,6 +473,11 @@ class Api:
                                          alpha=(_cvr.resize(c['alpha'], (fw, fh_), interpolation=_cvr.INTER_AREA) if c.get('alpha') is not None else None))
                     c = c['fast']
                 _hmod.set_mode('fast' if fast else 'preview', c.get('alpha'))
+                per = fx.get('per') or {}
+                if per.get('off'):          # 이 장은 얼굴·몸 보정 빼기
+                    fx = dict(fx, nose=False, faceshape=False, neck=False, head=False, widen=False)
+                if per.get('widen_off'):
+                    fx = dict(fx, widen=False)
                 try:
                     rgb = c['rgb']
                     nose_info, mask, color_mask, who = None, None, None, None
@@ -523,13 +544,19 @@ class Api:
                             c['L'] = face.landmarks(c['im'])
                         if c['L'] is not None:
                             al = c.get('alpha') if not head_info == 'done' else None
-                            rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al)
+                            rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al, sh_fix=per.get('sh'))
                             shoulders = (winfo or {}).get('shoulders')
                             widen_warn = (winfo or {}).get('warn')
+                    import touch
+                    if touch.has_ops(per):
+                        # 이 장 손보기(핀·밀기·광택 지우개)는 얼굴·몸 보정 다음에
+                        al_t = c.get('alpha') if (head_info != 'done' and not fx.get('widen')) else None
+                        rgb = touch.apply(rgb, per, al_t)
+                        head_info = head_info or 'touched'
                     if fx.get('bg') and core.head_available() and (float(fx.get('bg_blur', 0)) > 0 or float(fx.get('bg_desat', 0)) > 0):
                         # 배경 흐림(인물 모드): 머리·어깨를 바꿨으면 바뀐 그림에서 다시 오려냄
                         import head, depth
-                        al_bg = c.get('alpha') if (head_info != 'done' and not fx.get('widen')) else None
+                        al_bg = c.get('alpha') if (head_info not in ('done', 'touched') and not fx.get('widen')) else None
                         if al_bg is None:
                             al_bg = head.segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
                         rgb = depth.apply(rgb, al_bg, float(fx.get('bg_blur', 0.5)), float(fx.get('bg_desat', 0.25)))
@@ -599,7 +626,11 @@ class Api:
                     _cv.circle(o8, q_, t_ * 3, (10, 132, 255), -1, _cv.LINE_AA)
                 out = o8.astype(np.float32) / 255
             after = _b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)))
-            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast)
+            shn = None
+            if shoulders:
+                wr = float(rgb.shape[1])
+                shn = [[shoulders['l'][0] / wr, shoulders['l'][1] / wr], [shoulders['r'][0] / wr, shoulders['r'][1] / wr]]
+            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast, sh=shn)
         except Exception as e:
             _log_error('미리보기', e)
             return dict(error=str(e))
@@ -627,6 +658,9 @@ class Api:
         groups = [g for g in groups.values() if g['jobs']]
         if not groups:
             return False
+        per = self._settings.get('per') or {}
+        for g in groups:
+            g['opts'] = dict(g['opts'], per_image={f: per[f] for f, _ in g['jobs'] if f in per})
         self._cancel.clear()
         self._running = True
         threading.Thread(target=self._run_groups, args=(groups,), daemon=True).start()

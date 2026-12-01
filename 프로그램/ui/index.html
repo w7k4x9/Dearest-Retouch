@@ -113,6 +113,40 @@ svg{display:block}
 .zoomctl button{border:0;background:transparent;color:#fff;height:22px;min-width:24px;padding:0 6px;border-radius:7px;cursor:pointer;font-weight:600}
 .zoomctl button:hover{background:rgba(255,255,255,.18)}
 .zoomctl .pct{min-width:46px;font-variant-numeric:tabular-nums}
+/* ---- 이 장 손보기: 도구 막대·핀·붓 ---- */
+.tools{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:6;display:none;gap:2px;padding:3px;border-radius:10px;background:rgba(0,0,0,.55);backdrop-filter:blur(8px)}
+.tools.on{display:flex}
+.tools button{border:0;background:transparent;color:#fff;height:28px;padding:0 10px;border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;display:flex;align-items:center;gap:5px;white-space:nowrap}
+.tools button:hover{background:rgba(255,255,255,.16)}
+.tools button.on{background:#fff;color:#111}
+.tools .sep{width:1px;background:rgba(255,255,255,.25);margin:4px 3px}
+.topt{position:absolute;top:50px;left:50%;transform:translateX(-50%);z-index:6;display:none;align-items:center;gap:10px;padding:5px 12px;border-radius:10px;background:rgba(0,0,0,.55);backdrop-filter:blur(8px);color:#fff;font-size:11.5px;white-space:nowrap}
+.topt.on{display:flex}
+.topt input[type=range]{width:90px}
+.topt button{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11.5px}
+.topt button:hover{background:rgba(255,255,255,.28)}
+.vp .pic canvas.live{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.marks{position:absolute;inset:0;pointer-events:none}
+.pin{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#ffd60a;border:2px solid #111;box-shadow:0 0 0 1.5px #fff;pointer-events:auto;cursor:move}
+.pin.moved{background:#ff375f}
+.shdot{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#0a84ff;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4);pointer-events:auto;cursor:move}
+.shline{position:absolute;height:2px;background:#0a84ff;transform-origin:0 50%;pointer-events:none;box-shadow:0 0 2px rgba(0,0,0,.4)}
+.bcur{position:absolute;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none;z-index:4}
+.vp.tool-on, .vp.tool-on *{cursor:crosshair}
+.vp.tool-brush, .vp.tool-brush *{cursor:none}
+.th.edited::after{content:"";position:absolute;right:5px;top:5px;width:9px;height:9px;border-radius:50%;background:#ff375f;box-shadow:0 0 0 2px #fff}
+.inseg{margin-right:auto}
+.onebox{padding:12px 16px}
+.onebox h4{font-size:12px;font-weight:600;margin:14px 0 6px;color:var(--text2)}
+.onebox h4:first-child{margin-top:2px}
+.toolgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.toolgrid button{text-align:left;padding:7px 9px;border-radius:8px;border:0;background:var(--ctl);box-shadow:var(--shadow);cursor:pointer;line-height:1.3}
+.toolgrid button b{display:block;font-size:12.5px}
+.toolgrid button span{font-size:11px;color:var(--text2)}
+.toolgrid button.on{outline:2px solid var(--accent)}
+.onesum{font-size:12px;color:var(--text2);line-height:1.6}
+.flow{font-size:11.5px;color:var(--text2);padding:8px 16px 2px;line-height:1.5}
+.flow b{color:var(--text)}
 .spin{position:absolute;right:16px;bottom:12px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:sp .7s linear infinite;opacity:0;transition:opacity .2s}
 .spin.on{opacity:1}
 .qtag{position:absolute;right:40px;bottom:10px;font-size:11.5px;color:#fff;background:rgba(0,0,0,.45);padding:2px 8px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -334,6 +368,14 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
       <div class="cropwrap" id="cropView" style="display:none"></div>
       <div class="namelist" id="nameList"></div>
       <div class="spin" id="spin"></div><div class="qtag" id="qtag"></div>
+      <div class="tools" id="tools">
+        <button data-t="view" class="on" title="보기: 끌면 화면 이동, 휠 확대 (V)">✋ 보기</button><span class="sep"></span>
+        <button data-t="pin" title="핀: 클릭해서 핀을 꽂고, 핀을 끌면 그 부분이 고무판처럼 휘어요. 안 움직일 곳에도 핀을 꽂아 붙잡아요 (P)">📍 핀</button>
+        <button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)">👉 밀기</button>
+        <button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)">✨ 광택 지우개</button>
+        <button data-t="sh" id="shToolBtn" title="어깨 점: 파란 점을 끌어서 어깨 위치를 직접 잡아요 (S)">🔵 어깨 점</button>
+      </div>
+      <div class="topt" id="topt"></div>
       <div class="zoomctl" id="zoomCtl"><button data-z="out" title="축소 (-)">−</button><button class="pct" data-z="fit" title="화면에 맞추기 (0)">100%</button><button data-z="in" title="확대 (+)">+</button><button data-z="fit" title="화면에 맞추기 (0) · 그림 더블클릭으로도 돼요">맞춤</button><button data-z="actual" title="실제 크기 (1)">1:1</button></div>
       <div class="errbar" id="errbar"></div>
     </div>
@@ -343,13 +385,14 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
   <!-- 인스펙터 -->
   <aside class="insp">
     <div class="pane" id="paneFix">
-    <div class="insp-top pywebview-drag-region"><b>조정</b>
+    <div class="insp-top pywebview-drag-region"><div class="seg inseg" id="inspSeg"><button data-p="all" class="on" title="모든 장에 똑같이 들어가는 보정">모든 장</button><button data-p="one" title="지금 보는 이 장만 따로 손보기 (핀·밀기·광택 지우개·어깨 점)">이 장만</button></div>
       <button class="btn cfgbtn" id="cfgBtn" onclick="toggleFolderCfg()" title="선택한 폴더에만 지금과 다른 설정을 쓰기" style="margin-left:auto;margin-right:6px">이 폴더만 따로</button>
-      <button class="btn" onclick="resetToPreset()" title="선택한 프리셋 값으로 되돌리기">
+      <button class="btn" id="resetBtn" onclick="resetToPreset()" title="선택한 프리셋 값으로 되돌리기">
         <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.2 4.5A4 4 0 1 1 2 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M1.5 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>되돌리기</button>
     </div>
     <div class="cfgbar" id="cfgBar"></div>
     <div class="insp-body" id="inspBody">
+      <div class="flow"><b>① 모든 장</b> 프리셋·얼굴·몸을 정하고 → <b>② 이 장만</b> 이상한 장은 핀·밀기·광택 지우개로 손보고 → <b>③ 처리하기</b></div>
       <section class="sec" id="secPreset">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>프리셋</div>
         <div class="sec-b">
@@ -419,15 +462,15 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="opt"><span>코 광택 지우기</span><input type="checkbox" class="sw" id="nose" onchange="onFx()"></div>
           <div id="noseOpts">
             <div class="fx sl" data-f="nose_amt"><div class="lb"><span>지우는 세기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
-            <div class="fx sl adv" data-f="nose_sens"><div class="lb"><span>찾는 민감도</span><span class="v"></span></div><input type="range" min="0.6" max="1.6" step="0.01"></div>
+            <div class="fx sl" data-f="nose_sens"><div class="lb"><span>찾는 민감도</span><span class="v"></span></div><input type="range" min="0.6" max="1.6" step="0.01"></div>
             <input type="checkbox" id="showMask" hidden>
             <div class="note" id="noseStatus"></div>
           </div>
           <div class="opt" style="margin-top:6px"><span>머리 작게</span><input type="checkbox" class="sw" id="head" onchange="onFx()"></div>
           <div id="headOpts">
             <div class="fx sl" data-f="head_amt"><div class="lb"><span>줄이는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.2" step="0.005"></div>
-            <div class="fx sl adv" data-f="head_top"><div class="lb"><span>정수리 누르기 (뜬 머리)</span><span class="v"></span></div><input type="range" min="0" max="0.4" step="0.01"></div>
-            <div class="opt sub adv"><span>배경은 그대로 (드러난 곳 AI로 메우기)</span><input type="checkbox" class="sw" id="headFill" onchange="onFx()"></div>
+            <div class="fx sl" data-f="head_top"><div class="lb"><span>정수리 누르기 (뜬 머리)</span><span class="v"></span></div><input type="range" min="0" max="0.4" step="0.01"></div>
+            <div class="opt sub"><span>배경은 그대로 (드러난 곳 AI로 메우기)</span><input type="checkbox" class="sw" id="headFill" onchange="onFx()"></div>
             <div class="note" id="headStatus">셀카 앱 “얼굴 작게”처럼 머리카락까지 얼굴 쪽으로 부드럽게 오므려요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>어깨 넓히기 (가로)</span><input type="checkbox" class="sw" id="widen" onchange="onFx()"></div>
@@ -456,7 +499,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
             <div class="fx sl" data-f="bg_desat"><div class="lb"><span>배경 채도 빼기</span><span class="v"></span></div><input type="range" min="0" max="0.6" step="0.01"></div>
             <div class="note adv">인물(머리카락 끝까지)은 그대로 두고 배경만 흐리게 해서 뎁스를 줘요. 인물에서 멀수록 조금 더 흐려져요.</div>
           </div>
-          <div style="margin-top:8px"><button class="linkbtn" style="padding:2px 0;color:var(--text2)" onclick="toggleAdv(this)">세부 조절 보기</button></div>
+          <div style="margin-top:8px"><button class="linkbtn" style="padding:2px 0;color:var(--text2)" onclick="toggleAdv(this)">설명 보기</button></div>
         </div>
       </section>
       <section class="sec">
@@ -473,6 +516,25 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
             덮어쓰기 전에 원본을 각 폴더의 <code>이전\<span id="verEx">1.0.0</span></code>에 복사해 둬요. 도중에 멈춰도 같은 버전으로 다시 누르면 남은 것만 이어서 해요.</div>
         </div>
       </section>
+    </div>
+    <div class="insp-body" id="oneBody" hidden>
+      <div class="onebox">
+        <h4 id="oneName">이 장</h4>
+        <div class="toolgrid" id="oneTools">
+          <button data-t="pin"><b>📍 핀</b><span>꽂고 끌면 고무판처럼 휘어요 (목·어깨·턱선)</span></button>
+          <button data-t="push"><b>👉 밀기</b><span>끄는 방향으로 살짝 밀어요</span></button>
+          <button data-t="erase"><b>✨ 광택 지우개</b><span>못 찾은 광택·흰 점을 칠해서 지워요</span></button>
+          <button data-t="sh"><b>🔵 어깨 점</b><span>어깨 넓히기 위치를 직접 잡아요</span></button>
+        </div>
+        <div class="opt" style="margin-top:10px" title="켜면 캐릭터만 움직이고 배경은 그대로 둬요 (드러난 곳만 메움)"><span>캐릭터만 움직이기 (배경은 그대로)</span><input type="checkbox" class="sw" id="oneChar" checked onchange="setPer(d => d.char = this.checked)"></div>
+        <h4>이 장은 빼기</h4>
+        <div class="opt"><span>얼굴·몸 보정 빼기 (색감만)</span><input type="checkbox" class="sw" id="oneOff" onchange="setPer(d => d.off = this.checked)"></div>
+        <div class="opt"><span>어깨 넓히기만 빼기</span><input type="checkbox" class="sw" id="oneWidenOff" onchange="setPer(d => d.widen_off = this.checked)"></div>
+        <h4>손댄 것</h4>
+        <div class="onesum" id="oneSum"></div>
+        <div style="display:flex;gap:6px;margin-top:8px"><button class="btn" onclick="perUndo()">하나 되돌리기 (Ctrl+Z)</button><button class="btn" onclick="perClear()">이 장 처음으로</button></div>
+        <div class="note" style="margin-top:12px">여기서 손본 건 ‘처리하기’를 누르면 <b>이 장에만</b> 들어가요. 손본 장은 아래 목록에 빨간 점이 붙어요. 휠: 확대/축소 · 오른쪽 버튼으로 끌기: 화면 이동 · 스페이스: 원본</div>
+      </div>
     </div>
     <div class="insp-foot">
       <button class="btn primary big" id="runBtn" disabled onclick="startRun()">처리하기</button>
@@ -737,7 +799,7 @@ function faceSummary(){
               f.neck ? '목 ' + pc(f.neck_amt) : null, f.faceshape ? '얼굴형' : null, f.bg ? '배경 흐림' : null].filter(Boolean);
   $('#faceSum').textContent = on.length ? on.join(' · ') : '꺼짐';
 }
-function toggleAdv(b){ const sec = b.closest('.sec'); sec.classList.toggle('showadv'); b.textContent = sec.classList.contains('showadv') ? '세부 조절 숨기기' : '세부 조절 보기'; }
+function toggleAdv(b){ const sec = b.closest('.sec'); sec.classList.toggle('showadv'); b.textContent = sec.classList.contains('showadv') ? '설명 숨기기' : '설명 보기'; }
 const sgn = v => (v > 0.0005 ? '+' : '') + Math.round(v*100) + '%';
 const FXFMT = {nose_amt:v=>Math.round(v*100)+'%', nose_sens:v=>Math.round(v*100)+'%', head_amt:v=>Math.round(v*100)+'%', head_top:v=>Math.round(v*100)+'%', bg_blur:v=>Math.round(v*100)+'%', neck_amt:v=>'+'+Math.round(v*100)+'%', face_w:sgn, face_jaw:sgn, face_gap:sgn, face_eye:sgn, face_mid:sgn, bg_desat:v=>Math.round(v*100)+'%', widen_amt:v=>Math.round(v*100)+'%'};
 const FXDEF = {nose_amt:1, nose_sens:1, head_amt:0.08, head_top:0.15, bg_blur:0.5, bg_desat:0.25, neck_amt:0.2, face_w:0, face_jaw:0, face_gap:0, face_eye:0, face_mid:0, widen_amt:0.08};
@@ -762,7 +824,7 @@ function syncFx(){
   faceSummary(); updMod();
 }
 function toggleDiff(){ S.fx.show_mask = !S.fx.show_mask; syncFx(); requestPreview(); saveLast(); }
-function onFx(){ S.fx.neck = $('#neckOn').checked; S.fx.faceshape = $('#faceOn').checked; S.fx.bg = $('#bgOn').checked; S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
+function onFx(){ setTimeout(renderOne); S.fx.neck = $('#neckOn').checked; S.fx.faceshape = $('#faceOn').checked; S.fx.bg = $('#bgOn').checked; S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
 function showNose(info){
   const el = $('#noseStatus'); if (!S.fx.nose || !S.noseOk) return;
   if (!info) { el.textContent = ''; return; }
@@ -880,14 +942,16 @@ async function loadStrip(){
     const d = document.createElement('div'); d.className = 'th'; d.dataset.i = i; d.title = f.rel;
     d.onclick = () => selectFile(i); strip.appendChild(d); io.observe(d);
   });
+  markStrip();
   if (S.files.length) selectFile(0); else { S.cur = null; $('#view').innerHTML = ''; }
 }
 function selectFile(i){
   if (i < 0 || i >= S.files.length) return;
-  S.cur = Object.assign({i}, S.files[i]); S.before = null; VZ.reset();
+  S.cur = Object.assign({i}, S.files[i]); S.before = null; VZ.reset(); T.sh = null;
+  dropLive(true); T.per = {}; T.hist = [];
   $$('.th').forEach(t => t.classList.toggle('sel', +t.dataset.i === i));
   const t = $(`.th[data-i="${i}"]`); if (t) t.scrollIntoView({block:'nearest', inline:'nearest'});
-  if (S.tab === 'crop') loadCrop(); else { requestPreview(true); refreshPresetThumbs(); }
+  if (S.tab === 'crop') loadCrop(); else { const me = S.cur; loadPer().then(() => { if (S.cur === me) requestPreview(true); }); refreshPresetThumbs(); }
 }
 
 // ------------------------------------------------------------ 미리보기
@@ -897,31 +961,34 @@ let busy = false, dirty = false, needBefore = false;
 let pgen = 0, fullT = null;
 function requestPreview(withBefore){ if (withBefore) needBefore = true; dirty = true; pgen++; clearTimeout(fullT); pump(); }
 function setQ(t){ $('#qtag').textContent = t || ''; $('#qtag').classList.toggle('on', !!t); }
-function fxArg(){ return Object.assign({}, S.fx, {show_mask: S.fx.show_mask && !S.holdOrig, colors: S.colors}); }
-function showPreview(r, path){
+function fxArg(){ const f = Object.assign({}, S.fx, {show_mask: S.fx.show_mask && !S.holdOrig, colors: S.colors}); if (perCount()) f.per = T.per; return f; }
+function showPreview(r, path, seq){
   $('#errbar').classList.toggle('on', !!r.error);
   if (r.error) $('#errbar').textContent = '미리보기에서 오류가 났어요 (프로그램\\오류.log 에 기록): ' + r.error;
-  if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h]; drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
+  if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h];
+    if (r.sh) T.sh = r.sh;
+    if (seq === undefined || seq >= T.seq){ if (!T.drag) dropLive(); }
+    drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
 }
 async function pump(){
   if (busy || !dirty || !S.cur) return;
   busy = true; dirty = false; $('#spin').classList.add('on');
   const path = S.cur.path, wb = needBefore || !S.before; needBefore = false;
-  const params = Object.assign({}, S.params), fx = fxArg(), my = pgen;
+  const params = Object.assign({}, S.params), fx = fxArg(), my = pgen, seq = T.seq;
   const r = await api('preview', path, params, 1600, wb, fx, 'fast');
   busy = false;
-  if (!r.stale) showPreview(r, path);
+  if (!r.stale) showPreview(r, path, seq);
   if (dirty) return pump();
   if (r.fast && !r.error){
     setQ('빠른 미리보기 · 정밀하게 다시 그리는 중…');
-    fullT = setTimeout(() => refine(my, path, params, fx), 500);
+    fullT = setTimeout(() => refine(my, path, params, fx, seq), 500);
   } else { setQ(''); $('#spin').classList.remove('on'); }
 }
-async function refine(my, path, params, fx){
+async function refine(my, path, params, fx, seq){
   if (my !== pgen || busy || dirty) return;
   const r = await api('preview', path, params, 1600, false, fx, 'full');
   if (my !== pgen || r.stale) return;          // 그 사이 또 바꿨으면 버림
-  showPreview(r, path); setQ(''); $('#spin').classList.remove('on');
+  showPreview(r, path, seq); setQ(''); $('#spin').classList.remove('on');
 }
 // ---- 확대·축소·이동 (사진 편집기처럼): 휠 = 마우스 있는 곳 기준 확대/축소, 끌기 = 이동, 더블클릭 = 맞춤↔실제 크기
 // 그림 크기는 미리보기 jpg 해상도와 상관없이 '원본 크기' 기준이라, 빠른 미리보기(작은 그림)여도 칸에 꽉 맞게 보여요.
@@ -1002,15 +1069,250 @@ const VZ = Zoomer({
   // 분할 보기에서 그림이 칸 안에 다 보일 땐 아무 데나 끌어도 나누는 선이 움직이고, 확대했을 땐 끌면 화면 이동
   canPan: (e, vp, g) => {
     if (S.picking) return false;
+    if (T.tool !== 'view') return e.button === 1 || e.button === 2;
     if (e.button === 1 || e.button === 2) return true;
     if (e.button !== 0 || e.target.closest('.divider')) return false;
     const pannable = g.pw > g.vw + 1 || g.ph > g.vh + 1;
     if (vp.dataset.k === 'split' && !pannable){ splitDrag(vp, e); return false; }
     return pannable;
   },
-  noDbl: () => !!S.picking,
+  noDbl: () => !!S.picking || T.tool !== 'view',
 });
 const KNOB = `<div class="divider"><div class="hit"></div><div class="knob"><svg width="14" height="10" viewBox="0 0 14 10"><path d="M4.5 1.5L1 5l3.5 3.5M9.5 1.5L13 5l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>`;
+// ================================================================ 이 장 손보기
+// 끄는 동안은 화면(캔버스)에서 바로 휘어서 보여주고, 손을 떼면 실제 계산(캐릭터만 움직이고 드러난 곳 메우기)으로 바꿔 끼워요.
+class Live {
+  constructor(img, cap){
+    const nw = img.naturalWidth || 1, nh = img.naturalHeight || 1, k = Math.min(1, (cap || 1400) / nw);
+    const w = this.w = Math.max(1, Math.round(nw * k)), h = this.h = Math.max(1, Math.round(nh * k));
+    const c = this.cv = document.createElement('canvas'); c.width = w; c.height = h; c.className = 'live';
+    this.ctx = c.getContext('2d', {willReadFrequently: true});
+    this.ctx.drawImage(img, 0, 0, w, h);
+    this.img = this.ctx.getImageData(0, 0, w, h);
+    this.rebase();
+  }
+  rebase(){
+    const {w, h} = this; this.src = new Uint8ClampedArray(this.img.data);
+    this.mx = new Float32Array(w * h); this.my = new Float32Array(w * h);
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++){ this.mx[i] = x; this.my[i] = y; }
+  }
+  static bil(a, w, h, x, y){
+    x = Math.max(0, Math.min(w - 1.001, x)); y = Math.max(0, Math.min(h - 1.001, y));
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * w + x0;
+    return (a[i] * (1 - fx) + a[i + 1] * fx) * (1 - fy) + (a[i + w] * (1 - fx) + a[i + w + 1] * fx) * fy;
+  }
+  render(x0, y0, x1, y1){
+    const {w, h, src, mx, my} = this, d = this.img.data;
+    x0 = Math.max(0, x0 | 0); y0 = Math.max(0, y0 | 0); x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
+    if (x1 <= x0 || y1 <= y0) return;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++){
+      const i = y * w + x;
+      let sx = Math.max(0, Math.min(w - 1.001, mx[i])), sy = Math.max(0, Math.min(h - 1.001, my[i]));
+      const ix = sx | 0, iy = sy | 0, fx = sx - ix, fy = sy - iy, j = (iy * w + ix) * 4, j2 = j + w * 4;
+      for (let c = 0; c < 3; c++)
+        d[i * 4 + c] = (src[j + c] * (1 - fx) + src[j + 4 + c] * fx) * (1 - fy) + (src[j2 + c] * (1 - fx) + src[j2 + 4 + c] * fx) * fy;
+      d[i * 4 + 3] = 255;
+    }
+    this.ctx.putImageData(this.img, 0, 0, x0, y0, x1 - x0, y1 - y0);
+  }
+  push(seg){          // head.brush_field 와 같은 계산
+    const [x, y, dx, dy, r, s] = seg, W = this.w, {w, h, mx, my} = this;
+    const cx = x * W, cy = y * W, R = Math.max(2, r * W), vx = dx * W * s, vy = dy * W * s;
+    const x0 = Math.max(0, Math.floor(cx - R - 1)), x1 = Math.min(w, Math.ceil(cx + R + 2)), y0 = Math.max(0, Math.floor(cy - R - 1)), y1 = Math.min(h, Math.ceil(cy + R + 2));
+    if (x1 <= x0 || y1 <= y0) return;
+    const bw = x1 - x0, nx = new Float32Array(bw * (y1 - y0)), ny = new Float32Array(bw * (y1 - y0));
+    for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++){
+      let f = Math.max(0, 1 - ((xx - cx) ** 2 + (yy - cy) ** 2) / (R * R)); f *= f;
+      const k = (yy - y0) * bw + xx - x0;
+      nx[k] = Live.bil(mx, w, h, xx - vx * f, yy - vy * f); ny[k] = Live.bil(my, w, h, xx - vx * f, yy - vy * f);
+    }
+    for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++){ const k = (yy - y0) * bw + xx - x0, i = yy * w + xx; mx[i] = nx[k]; my[i] = ny[k]; }
+    this.render(x0, y0, x1, y1);
+  }
+  pins(P, Q){         // 강체 MLS: P(결과 자리) ← Q(지금 그림에서의 자리), 둘 다 픽셀. 테두리는 고정.
+    const {w, h, mx, my} = this, Px = [], Py = [], Qx = [], Qy = [];
+    P.forEach((p, i) => { Px.push(p[0]); Py.push(p[1]); Qx.push(Q[i][0]); Qy.push(Q[i][1]); });
+    for (const a of [0, .25, .5, .75, 1]) for (const b of [0, 1]){
+      Px.push(a * (w - 1)); Py.push(b * (h - 1)); Qx.push(a * (w - 1)); Qy.push(b * (h - 1));
+      Px.push(b * (w - 1)); Py.push(a * (h - 1)); Qx.push(b * (w - 1)); Qy.push(a * (h - 1)); }
+    const n = Px.length, st = 10, gw = Math.ceil(w / st) + 1, gh = Math.ceil(h / st) + 1, GX = new Float32Array(gw * gh), GY = new Float32Array(gw * gh);
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++){
+      const vx = gx * st, vy = gy * st; let sw = 0, psx = 0, psy = 0, qsx = 0, qsy = 0; const W = new Float64Array(n);
+      for (let i = 0; i < n; i++){ const wi = 1 / ((Px[i] - vx) ** 2 + (Py[i] - vy) ** 2 + 1); W[i] = wi; sw += wi; psx += wi * Px[i]; psy += wi * Py[i]; qsx += wi * Qx[i]; qsy += wi * Qy[i]; }
+      psx /= sw; psy /= sw; qsx /= sw; qsy /= sw;
+      let ar = 0, ai = 0;
+      for (let i = 0; i < n; i++){ const pr = Px[i] - psx, pi = -(Py[i] - psy), qr = Qx[i] - qsx, qi = Qy[i] - qsy; ar += W[i] * (pr * qr - pi * qi); ai += W[i] * (pr * qi + pi * qr); }
+      const m = Math.hypot(ar, ai) || 1; ar /= m; ai /= m;
+      const dx = vx - psx, dy = vy - psy, k = gy * gw + gx;
+      GX[k] = qsx + dx * ar - dy * ai; GY[k] = qsy + dx * ai + dy * ar;
+    }
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++){ mx[i] = Live.bil(GX, gw, gh, x / st, y / st); my[i] = Live.bil(GY, gw, gh, x / st, y / st); }
+    this.render(0, 0, w, h);
+  }
+  erase(dab){         // 칠한 둥근 곳을 둘레 색 평균으로 부드럽게 덮음 (손을 떼면 실제 메우기로 바뀜)
+    const [x, y, r] = dab, W = this.w, {w, h} = this, d = this.img.data;
+    const cx = x * W, cy = y * W, R = Math.max(1.5, r * W), R2 = R * 1.6;
+    const x0 = Math.max(0, Math.floor(cx - R2)), x1 = Math.min(w, Math.ceil(cx + R2 + 1)), y0 = Math.max(0, Math.floor(cy - R2)), y1 = Math.min(h, Math.ceil(cy + R2 + 1));
+    let sr = 0, sg = 0, sb = 0, n = 0;
+    for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++){ const dd = Math.hypot(xx - cx, yy - cy); if (dd > R * 1.1 && dd <= R2){ const j = (yy * w + xx) * 4; sr += d[j]; sg += d[j + 1]; sb += d[j + 2]; n++; } }
+    if (!n) return; sr /= n; sg /= n; sb /= n;
+    for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++){
+      const dd = Math.hypot(xx - cx, yy - cy); if (dd > R) continue;
+      const a = Math.min(1, (R - dd) / (0.35 * R) + 0.15), j = (yy * w + xx) * 4;
+      d[j] = d[j] * (1 - a) + sr * a; d[j + 1] = d[j + 1] * (1 - a) + sg * a; d[j + 2] = d[j + 2] * (1 - a) + sb * a;
+    }
+    this.ctx.putImageData(this.img, 0, 0, x0, y0, x1 - x0, y1 - y0);
+  }
+}
+const T = {tool:'view', per:{}, hist:[], live:null, drag:null, seq:0, saveT:null, edited:new Set(),
+  push:{r:0.05, s:0.6}, erase:{r:0.012}, sh:null, prevView:null};
+function perOf(){ return T.per || {}; }
+function perCount(d){ d = d || perOf(); return (d.pins || []).length + (d.push || []).length + (d.erase || []).length + (d.sh ? 1 : 0) + (d.off ? 1 : 0) + (d.widen_off ? 1 : 0); }
+async function loadPer(){
+  T.per = (S.cur && await api('per_get', S.cur.path)) || {}; T.hist = []; dropLive(true); renderOne(); drawMarks();
+}
+function setPer(fn, keepLive){
+  if (!S.cur) return;
+  T.hist.push(JSON.stringify(T.per)); if (T.hist.length > 60) T.hist.shift();
+  const d = JSON.parse(JSON.stringify(T.per || {})); fn(d); T.per = d; T.seq++;
+  if (!keepLive) dropLive(true);
+  savePerSoon(); renderOne(); drawMarks(); requestPreview();
+}
+function savePerSoon(){
+  const path = S.cur.path, d = T.per; clearTimeout(T.saveT);
+  T.saveT = setTimeout(async () => { const ls = await api('per_set', path, d); T.edited = new Set(ls || []); markStrip(); }, 250);
+}
+function perUndo(){ if (!T.hist.length) return; T.per = JSON.parse(T.hist.pop()); T.seq++; dropLive(true); savePerSoon(); renderOne(); drawMarks(); requestPreview(); }
+function perClear(){ if (!perCount()) return; setPer(d => { for (const k of Object.keys(d)) delete d[k]; }); }
+function markStrip(){ $$('.th').forEach(t => { const f = S.files[+t.dataset.i]; t.classList.toggle('edited', !!f && T.edited.has(f.path)); }); }
+function renderOne(){
+  const d = perOf();
+  $('#oneName').textContent = S.cur ? '이 장: ' + S.cur.name : '이 장';
+  $('#oneOff').checked = !!d.off; $('#oneWidenOff').checked = !!d.widen_off; $('#oneChar').checked = d.char !== false;
+  const parts = [];
+  if (d.off) parts.push('얼굴·몸 보정 뺌'); else if (d.widen_off) parts.push('어깨 넓히기 뺌');
+  if ((d.pins || []).length) parts.push(`핀 ${d.pins.length}개`);
+  if ((d.push || []).length) parts.push(`밀기 ${d.push.length}번`);
+  if ((d.erase || []).length) parts.push(`광택 지우개 ${d.erase.length}번`);
+  if (d.sh) parts.push('어깨 점 직접 잡음');
+  $('#oneSum').textContent = parts.length ? parts.join(' · ') : '아직 없어요. 위 도구를 고르고 그림 위에서 바로 고쳐요.';
+  $$('#oneTools button, #tools button').forEach(b => b.classList.toggle('on', b.dataset.t === T.tool));
+  $('#shToolBtn').style.display = S.fx.widen ? '' : 'none';
+  $('#oneTools button[data-t="sh"]').style.display = S.fx.widen ? '' : 'none';
+  $('#oneWidenOff').closest('.opt').style.display = S.fx.widen ? '' : 'none';
+}
+function setInsp(which){
+  $$('#inspSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === which));
+  $('#inspBody').hidden = which !== 'all'; $('#oneBody').hidden = which !== 'one';
+  $('#cfgBtn').style.visibility = $('#resetBtn').style.visibility = which === 'all' ? '' : 'hidden';
+  if (which === 'all' && T.tool !== 'view') setTool('view');
+  renderOne();
+}
+$$('#inspSeg button').forEach(b => b.onclick = () => setInsp(b.dataset.p));
+function setTool(t){
+  if (t === 'sh' && !S.fx.widen) t = 'view';
+  const was = T.tool; T.tool = t;
+  if (t !== 'view'){
+    if (was === 'view'){ T.prevView = S.view; if (S.view !== 'after'){ S.view = 'after'; syncView(); } }
+    if ($('#oneBody').hidden) setInsp('one');
+  } else if (T.prevView && T.prevView !== S.view){ S.view = T.prevView; T.prevView = null; syncView(); }
+  renderOne(); renderTopt(); drawMarks();
+  $$('#view .vp').forEach(vp => { vp.classList.toggle('tool-on', t !== 'view'); vp.classList.toggle('tool-brush', t === 'push' || t === 'erase'); });
+}
+$$('#tools button, #oneTools button').forEach(b => b.onclick = () => setTool(T.tool === b.dataset.t && b.dataset.t !== 'view' ? 'view' : b.dataset.t));
+function renderTopt(){
+  const el = $('#topt'), t = T.tool;
+  let h = '';
+  if (t === 'pin') h = '클릭: 핀 꽂기 · 핀 끌기: 휘기 · 핀 오른쪽 클릭: 빼기 · 안 움직일 곳에도 핀을 꽂아 붙잡아요 <button onclick="setPer(d=>d.pins=[])">핀 모두 빼기</button>';
+  else if (t === 'push') h = `붓 크기 <input type="range" min="0.01" max="0.2" step="0.005" value="${T.push.r}" oninput="T.push.r=+this.value"> 세기 <input type="range" min="0.1" max="1" step="0.05" value="${T.push.s}" oninput="T.push.s=+this.value"> <span>[ ] 크기</span>`;
+  else if (t === 'erase') h = `지우개 크기 <input type="range" min="0.003" max="0.06" step="0.001" value="${T.erase.r}" oninput="T.erase.r=+this.value"> <span>[ ] 크기 · 광택 위를 칠해요</span>`;
+  else if (t === 'sh') h = '파란 점을 끌어서 어깨 위치를 잡아요 <button onclick="setPer(d=>{delete d.sh})">자동으로</button>';
+  el.innerHTML = h; el.classList.toggle('on', !!h);
+}
+function afterVp(){ return $('#view .vp[data-k="a"]'); }
+function dropLive(force){
+  if (!T.live) return; if (T.drag && !force) return;
+  T.live.cv.remove(); T.live = null;
+}
+function ensureLive(){
+  const vp = afterVp(); if (!vp) return null; const img = vp.querySelector('img.a');
+  if (!img || !img.naturalWidth) return null;
+  if (T.live && !T.live.cv.isConnected) T.live = null;
+  if (!T.live){ T.live = new Live(img); vp.querySelector('.pic').insertBefore(T.live.cv, img.nextSibling); }
+  T.live.cv.style.display = S.holdOrig ? 'none' : '';
+  return T.live;
+}
+function normPos(e){ const pic = afterVp().querySelector('.pic'), r = pic.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width, r]; }
+function hRatio(){ return S.size ? S.size[1] / S.size[0] : 1; }
+function drawMarks(){
+  const vp = afterVp(); if (!vp) return; const pic = vp.querySelector('.pic');
+  let mk = pic.querySelector('.marks'); if (!mk){ mk = document.createElement('div'); mk.className = 'marks'; pic.appendChild(mk); }
+  const hr = hRatio(), d = perOf(); let h = '';
+  if (T.tool === 'pin') (d.pins || []).forEach((p, i) => { const mv = Math.abs(p[0] - p[2]) + Math.abs(p[1] - p[3]) > 1e-5;
+    h += `<div class="pin${mv ? ' moved' : ''}" data-i="${i}" style="left:${p[2] * 100}%;top:${p[3] / hr * 100}%"></div>`; });
+  if (T.tool === 'sh'){ const sh = d.sh || T.sh; if (sh){
+    const [a, b] = sh, ax = a[0] * 100, ay = a[1] / hr * 100, bx = b[0] * 100, by = b[1] / hr * 100;
+    h += `<div class="shline" id="shLine"></div><div class="shdot" data-i="0" style="left:${ax}%;top:${ay}%"></div><div class="shdot" data-i="1" style="left:${bx}%;top:${by}%"></div>`; } }
+  mk.innerHTML = h; placeShLine();
+  let bc = pic.querySelector('.bcur'); if (!bc){ bc = document.createElement('div'); bc.className = 'bcur'; pic.appendChild(bc); }
+}
+function placeShLine(){
+  const ln = $('#shLine'); if (!ln) return; const ds = $$('.marks .shdot'); if (ds.length < 2) return;
+  const pic = ln.parentElement, W = pic.clientWidth, H = pic.clientHeight;
+  const ax = parseFloat(ds[0].style.left) / 100 * W, ay = parseFloat(ds[0].style.top) / 100 * H, bx = parseFloat(ds[1].style.left) / 100 * W, by = parseFloat(ds[1].style.top) / 100 * H;
+  ln.style.left = ax + 'px'; ln.style.top = ay + 'px'; ln.style.width = Math.hypot(bx - ax, by - ay) + 'px'; ln.style.transform = `rotate(${Math.atan2(by - ay, bx - ax)}rad)`;
+}
+function brushR(){ return T.tool === 'push' ? T.push.r : T.erase.r; }
+function moveCursor(e){
+  const vp = afterVp(); if (!vp) return; const bc = vp.querySelector('.bcur'); if (!bc) return;
+  if (!(T.tool === 'push' || T.tool === 'erase')){ bc.style.display = 'none'; return; }
+  const [x, y, r] = normPos(e); bc.style.display = 'block';
+  bc.style.left = x * r.width + 'px'; bc.style.top = y * r.width + 'px'; bc.style.width = bc.style.height = 2 * brushR() * r.width + 'px';
+}
+$('#view').addEventListener('mousemove', moveCursor);
+$('#view').addEventListener('mouseleave', () => { const bc = $('#view .bcur'); if (bc) bc.style.display = 'none'; });
+$('#view').addEventListener('contextmenu', e => {
+  if (T.tool === 'pin' && e.target.classList.contains('pin')){ e.preventDefault(); const i = +e.target.dataset.i; setPer(d => d.pins.splice(i, 1)); }
+});
+$('#view').addEventListener('mousedown', e => {
+  if (T.tool === 'view' || e.button !== 0 || S.picking) return;
+  const vp = e.target.closest('.vp'); if (!vp || vp.dataset.k !== 'a') return;
+  e.preventDefault(); e.stopPropagation();
+  const [x, y] = normPos(e);
+  if (T.tool === 'sh'){
+    const dot = e.target.closest('.shdot'); if (!dot) return;
+    const i = +dot.dataset.i, base = JSON.parse(JSON.stringify(perOf().sh || T.sh)); if (!base) return;
+    T.drag = {kind:'sh', i, base};
+    const mv = ev => { const [nx, ny] = normPos(ev); base[i] = [nx, ny]; dot.style.left = nx * 100 + '%'; dot.style.top = ny / hRatio() * 100 + '%'; placeShLine(); };
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); T.drag = null; setPer(d => d.sh = base); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up); return;
+  }
+  const L = ensureLive(); if (!L) return; L.rebase();
+  if (T.tool === 'pin'){
+    const pins = JSON.parse(JSON.stringify(perOf().pins || []));
+    let i = e.target.classList.contains('pin') ? +e.target.dataset.i : -1;
+    if (i < 0){ setPer(d => { d.pins = d.pins || []; d.pins.push([x, y, x, y]); }, true); drawMarks(); return; }
+    const W = L.w, start = pins.map(p => [p[2] * W, p[3] * W]), dot = e.target;
+    T.drag = {kind:'pin'}; let last = null, raf = 0;
+    const mv = ev => { const [nx, ny] = normPos(ev); last = [nx, ny]; dot.style.left = nx * 100 + '%'; dot.style.top = ny / hRatio() * 100 + '%';
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; const P = start.map((q, k) => k === i ? [last[0] * W, last[1] * W] : q); L.pins(P, start); }); };
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); T.drag = null;
+      if (last) setPer(d => { d.pins[i][2] = last[0]; d.pins[i][3] = last[1]; }, true); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up); return;
+  }
+  // 밀기·광택 지우개: 끄는 동안 캔버스에 바로
+  const segs = []; let lx = x, ly = y; T.drag = {kind:T.tool};
+  if (T.tool === 'erase'){ const dab = [x, y, T.erase.r]; segs.push(dab); L.erase(dab); }
+  const mv = ev => { moveCursor(ev); const [nx, ny] = normPos(ev);
+    if (T.tool === 'push'){ const dx = nx - lx, dy = ny - ly; if (Math.hypot(dx, dy) < 0.002) return;
+      const sg = [lx, ly, dx, dy, T.push.r, T.push.s]; segs.push(sg); L.push(sg); }
+    else { if (Math.hypot(nx - lx, ny - ly) < T.erase.r * 0.4) return; const dab = [nx, ny, T.erase.r]; segs.push(dab); L.erase(dab); }
+    lx = nx; ly = ny; };
+  const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); T.drag = null;
+    if (!segs.length) return; const key = T.tool === 'push' ? 'push' : 'erase';
+    setPer(d => { d[key] = (d[key] || []).concat(segs); }, true); };
+  window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+}, true);
 function drawView(){
   const v = $('#view'), B = S.before, A = S.after; if (!A) return;
   const showA = S.holdOrig ? B : A, mode = S.view === 'side' || S.view === 'after' ? S.view : 'split';
@@ -1024,7 +1326,10 @@ function drawView(){
   v.querySelectorAll('img.a').forEach(i => { if (i.getAttribute('src') !== showA) i.src = showA; });
   v.querySelectorAll('img.b').forEach(i => { if (i.getAttribute('src') !== B) i.src = B; });
   const t = $('#afterTag'); if (t) t.textContent = S.holdOrig ? '원본' : '보정';
-  $('#zoomCtl').classList.add('on');
+  $('#zoomCtl').classList.add('on'); $('#tools').classList.add('on');
+  if (T.live) T.live.cv.style.display = S.holdOrig ? 'none' : '';
+  v.querySelectorAll('.vp').forEach(vp => { vp.classList.toggle('tool-on', T.tool !== 'view'); vp.classList.toggle('tool-brush', T.tool === 'push' || T.tool === 'erase'); });
+  if (T.tool !== 'view') drawMarks();
   VZ.layout();
 }
 function placeSplit(vp, g){
@@ -1425,7 +1730,7 @@ async function rdRedo(kind){
 const ED = {strokes:[], before:null, after:null, busy:false, dirty:false, drag:null, hold:false};
 async function openEditor(){
   $('#ed').classList.add('on'); $('#edTag').textContent = '그림 여는 중…'; $('#edTag').classList.add('on');
-  ED.strokes = []; ED.after = null;
+  ED.strokes = []; ED.after = null; edDropLive();
   const r = await api('edit_open', RV.cur);
   ED.before = r.before; ED.size = r.w && r.h ? [r.w, r.h] : null; EZ.reset();
   const im = $('#edImg'); im.onload = () => { if (!ED.size) ED.size = [im.naturalWidth, im.naturalHeight]; EZ.layout(); im.onload = null; };
@@ -1440,10 +1745,12 @@ async function edRender(){
   if (r.error){ $('#edTag').textContent = '오류: ' + r.error; return; }
   ED.after = r.after; if (!ED.hold) $('#edImg').src = ED.after;
   if (ED.dirty) return edRender();
+  if (ED.live && !ED.drag){ const lv = ED.live; ED.live = null; $('#edImg').addEventListener('load', () => lv.cv.remove(), {once:true}); }
   $('#edTag').classList.remove('on');
 }
-function edUndo(){ if (ED.strokes.length){ ED.strokes.pop(); edRender(); } }
-function edReset(){ ED.strokes = []; ED.after = null; $('#edImg').src = ED.before; }
+function edDropLive(){ if (ED.live){ ED.live.cv.remove(); ED.live = null; } }
+function edUndo(){ if (ED.strokes.length){ ED.strokes.pop(); edDropLive(); edRender(); } }
+function edReset(){ ED.strokes = []; ED.after = null; edDropLive(); $('#edImg').src = ED.before; }
 function edClose(){ $('#ed').classList.remove('on'); }
 async function edSave(){
   if (!ED.strokes.length){ edClose(); return; }
@@ -1472,16 +1779,20 @@ new ResizeObserver(() => { if ($('#ed').classList.contains('on')) EZ.layout(); }
     if (!ED.drag) return;
     const [px, py] = ED.drag.last; const dx = x - px, dy = y - py;
     if (Math.hypot(dx, dy) < 0.002) return;
-    ED.drag.segs.push([px, py, dx, dy, +$('#edSize').value, +$('#edStr').value]); ED.drag.last = [x, y];
+    const sg = [px, py, dx, dy, +$('#edSize').value, +$('#edStr').value];
+    ED.drag.segs.push(sg); ED.drag.last = [x, y]; if (ED.live) ED.live.push(sg);   // 끄는 동안 화면에서 바로
   });
-  wrap.addEventListener('mousedown', e => { if (e.button !== 0) return; const [x, y] = pos(e); ED.drag = {last:[x, y], segs:[]}; e.preventDefault(); });
+  wrap.addEventListener('mousedown', e => { if (e.button !== 0) return; const [x, y] = pos(e); ED.drag = {last:[x, y], segs:[]}; e.preventDefault();
+    if (ED.live && !ED.live.cv.isConnected) ED.live = null;
+    if (!ED.live && img.naturalWidth){ ED.live = new Live(img); ED.live.cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'; wrap.insertBefore(ED.live.cv, br); }
+    if (ED.live) ED.live.rebase(); });
   window.addEventListener('mouseup', () => { if (!ED.drag) return; const segs = ED.drag.segs; ED.drag = null; if (segs.length){ ED.strokes.push(segs); edRender(); } });
   $('#edSize').addEventListener('input', sizeBrush);
   window.edBrushStep = f => { const s = $('#edSize'); s.value = Math.max(+s.min, Math.min(+s.max, +s.value * f)); sizeBrush(); };
 })();
 document.addEventListener('keydown', e => {
   if (!$('#ed').classList.contains('on')) return;
-  if (e.code === 'Space' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); ED.hold = true; $('#edImg').src = ED.before; }
+  if (e.code === 'Space' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); ED.hold = true; $('#edImg').src = ED.before; if (ED.live) ED.live.cv.style.visibility = 'hidden'; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z'){ e.preventDefault(); edUndo(); }
   if (e.key === 'Escape') edClose();
   if (e.key === '[' || e.key === ']'){ e.preventDefault(); edBrushStep(e.key === ']' ? 1.15 : 0.87); }
@@ -1489,7 +1800,7 @@ document.addEventListener('keydown', e => {
 }, true);
 document.addEventListener('keyup', e => {
   if (!$('#ed').classList.contains('on')) return;
-  if (e.code === 'Space'){ e.stopImmediatePropagation(); ED.hold = false; $('#edImg').src = ED.after || ED.before; }
+  if (e.code === 'Space'){ e.stopImmediatePropagation(); ED.hold = false; $('#edImg').src = ED.after || ED.before; if (ED.live) ED.live.cv.style.visibility = ''; }
 }, true);
 document.addEventListener('keydown', e => {
   if ($('#ed').classList.contains('on')) return;
@@ -1506,11 +1817,19 @@ document.addEventListener('keydown', e => {
   if (document.querySelector('.rv.on')) return;
   if (e.code === 'Space' && !e.repeat && S.cur && S.tab === 'fix'){ e.preventDefault(); S.holdOrig = true; drawView(); }
   if (S.cur && S.tab === 'fix' && e.target.type !== 'range' && VZ.key(e)) e.preventDefault();
+  if (S.cur && S.tab === 'fix' && !e.ctrlKey && !e.metaKey && !e.altKey){
+    const k = e.key.toLowerCase(), m = {v:'view', p:'pin', b:'push', e:'erase', s:'sh'};
+    if (m[k]){ e.preventDefault(); setTool(m[k]); if (m[k] !== 'view') setInsp('one'); }
+    if (e.key === '[' || e.key === ']'){ const o = T.tool === 'push' ? T.push : T.tool === 'erase' ? T.erase : null;
+      if (o){ e.preventDefault(); o.r = Math.max(0.003, Math.min(0.2, o.r * (e.key === ']' ? 1.15 : 0.87))); renderTopt(); } }
+  }
+  if (S.cur && S.tab === 'fix' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && T.hist.length){ e.preventDefault(); perUndo(); }
   if (e.key === 'ArrowRight' && S.cur){ e.preventDefault(); selectFile(S.cur.i + 1); }
   if (e.key === 'ArrowLeft' && S.cur){ e.preventDefault(); selectFile(S.cur.i - 1); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o'){ e.preventDefault(); addFolder(); }
 });
 document.addEventListener('keyup', e => { if (e.code === 'Space'){ S.holdOrig = false; drawView(); } });
+(async () => { await new Promise(r => window.addEventListener('pywebviewready', r, {once:true})); T.edited = new Set(await api('per_list') || []); markStrip(); })();
 let dragN = 0;
 document.addEventListener('dragenter', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')){ dragN++; $('#dropOv').classList.add('on'); } });
 document.addEventListener('dragleave', () => { dragN = Math.max(0, dragN - 1); if (!dragN) $('#dropOv').classList.remove('on'); });
