@@ -817,6 +817,7 @@ FACE_OVAL_IDX = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397,
 
 
 ANCHOR_V = 0.3
+CUT_STRETCH = 3.0     # 위가 잘린 컷: 화면 위 끝 머리카락 띠의 평균 늘림 배율 (클수록 띠가 얇음)
 MAX_HEAD, MAX_NECK, MAX_WIDEN = 0.15, 0.25, 0.15   # 슬라이더 안전 범위 (예전 프리셋 값도 여기서 잘림)
 
 
@@ -925,7 +926,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     # 머리 몇 가닥만 닿은 건 잘린 컷이 아님 (머리 덩어리가 얼굴 폭의 1/4 이상 닿아야)
     cut_top = alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 2 * 0.25 * fh)
     if cut_top:
-        pass   # 아래(px, py 계산 뒤)에서 화면 세로 방향으로 위 끝 띠만 늘여 채워요
+        pass   # 아래(px, py 계산 뒤)에서 처리
     elif crown > 0.001:
         # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
         tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
@@ -936,25 +937,22 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     px = chin[0] + (su + cu) * rt[0] + (sv + cv) * up[0]
     py = chin[1] + (su + cu) * rt[1] + (sv + cv) * up[1]
     if cut_top:
-        # 위가 잘린 컷: 머리 전체는 똑같이 줄이고(가로도 위 끝까지 같이 좁아짐), 화면 위 끝 띠만 세로로 늘여 머리카락으로 채워요.
-        # (예전엔 이마선부터 위 끝까지 늘이고 위로 갈수록 가로도 원래대로라서 얼굴만 작아지고 머리는 그대로 보였어요)
-        # 화면 테두리가 가로선이라 늘이는 방향도 화면 세로로 (고개가 기울어도 비스듬한 일자 자국이 안 생기게)
-        cyc = float(chin[1] + cu * rt[1] + cv * up[1])
-        Etop = max(cyc, 1.0)
-        cc = float(np.clip(crown, 0, 0.45))
-        yS = int(np.clip((4.0 + 3.0 * cc) * Etop * (1 - k), 0.25 * fh, 0.8 * Etop))
-        if 4 <= yS < h - 2:
-            A = py[yS].astype(np.float32)
-            B = np.clip(py[yS + 1] - py[yS], 0.5, 2.0)
-            C = (B * yS - A) / float(yS * yS)
-            yb = (np.arange(yS, dtype=np.float32) - yS)[:, None]
-            sy = A[None] + B[None] * yb + C[None] * yb * yb
-            f = np.clip(sy / np.maximum(A[None], 1.0), 0, 1)
-            gg = 1 - f
-            gg = gg + cc * 1.2 * gg * (1 - gg)              # 정수리 누르기: 이마 위 머리를 더 눌러 담고 위 끝 쪽에서 늘임
-            sy = (1 - gg) * A[None]
+        # 위가 잘린 컷: 머리 전체(이마·얼굴·머리카락)는 정수리~턱이 같은 배율로 줄어요. 화면 밖에 있던 정수리 쪽 머리카락이
+        # 그만큼 내려와야 하는데 그림이 없으니, 화면 위 끝의 얇은 머리카락 띠만 세로로 늘여 채워요 (이마는 안 늘어남).
+        # 늘이는 방향은 화면 세로 (테두리가 가로선이라 고개가 기울어도 비스듬한 자국이 안 생김)
+        D = np.maximum(-py[0], 0).astype(np.float32)        # 각 세로줄에서 모자란 만큼(픽셀)
+        Dm = float(np.percentile(D, 90)) if D.size else 0.0
+        if Dm > 1.0:
+            st = CUT_STRETCH
+            yS = max(4, int(min(np.ceil(Dm * st / (st - 1.0)), h // 3)))   # 위 끝에서 이만큼만 늘임
+            A = py[yS].astype(np.float32); B = np.clip(py[yS + 1] - py[yS], 0.3, 2.0)
+            m0 = np.clip(A / yS, 0.2, None)
+            tt = (np.arange(yS, dtype=np.float32) / yS)[:, None]
+            # 띠 [0,yS] → 원본 [0, py[yS]] 3차 곡선 (아래 끝은 원래 기울기로 매끄럽게 이어짐)
+            h10 = tt ** 3 - 2 * tt ** 2 + tt; h01 = -2 * tt ** 3 + 3 * tt ** 2; h11 = tt ** 3 - tt ** 2
+            sy = h10 * yS * m0[None] + h01 * A[None] + h11 * yS * B[None]
             sy = np.maximum.accumulate(np.maximum(sy, 0), axis=0)
-            py = py.copy(); py[:yS] = sy
+            py = py.copy(); py[:yS] = np.minimum(sy, py[yS][None])
     # 화면 가장자리는 움직이지 않게(밖에서 끌어올 그림이 없으니 번짐 방지)
     edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
     f = np.clip(edge / max(4.0, 0.3 * fh), 0, 1); f = f * f * (3 - 2 * f)
