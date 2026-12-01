@@ -640,6 +640,7 @@ class Api:
             return self._run(g['jobs'], g['params'], g['opts'])
         done_before = [0]
         agg = None
+        rem = []
         keys = ('done', 'skipped', 'failed', 'nose_fixed', 'nose_noface', 'head_done', 'widen_done', 'recolored')
         base = {k: 0 for k in keys}
         last = [0.0]
@@ -659,6 +660,7 @@ class Api:
                 if self._cancel.is_set():
                     break
                 st = self._engine.run_batch(g['jobs'], g['params'], g['opts'], prog, self._cancel)
+                rem.append((g['params'], g['opts'], st.pop('outputs', []), st.get('review')))
                 done_before[0] += len(g['jobs'])
                 for k in keys:
                     base[k] += st.get(k, 0)
@@ -670,6 +672,8 @@ class Api:
                         agg[k] = (agg.get(k) or []) + (st.get(k) or [])
                 agg['groups'].append(f"{g['name'] or '공통 설정'}: {g['preset'] or ''} {len(g['jobs'])}장".replace('  ', ' '))
             agg.update({k: base[k] for k in keys})
+            self._remember_run(rem)
+            agg['outputs_n'] = len((self._settings.get('last_run') or {}).get('items', []))
             agg['total'] = total
             agg['elapsed'] = time.time() - t0
             agg['cancelled'] = self._cancel.is_set()
@@ -690,6 +694,126 @@ class Api:
         self._cancel.set()
         return True
 
+    # ---------------------------------------------------------- 결과 훑어보기 · 손으로 고치기
+    def _remember_run(self, groups_out):
+        """방금 처리한 장 목록을 기억 (앱을 껐다 켜도 '지난 결과 훑어보기' 가능)"""
+        items, gs = [], []
+        for gi, (params, opts, outs, review) in enumerate(groups_out):
+            gs.append(dict(params=params, opts={k: v for k, v in opts.items() if k != 'pairs'}))
+            for o in outs or []:
+                nm = os.path.join(os.path.basename(os.path.dirname(o['src'])), os.path.basename(o['src']))
+                items.append(dict(o, g=gi, warn=any(str(r).startswith(nm) for r in review or [])))
+        if not items:
+            return
+        items.sort(key=lambda x: (not x['warn'], x['dst']))
+        self._settings['last_run'] = dict(items=items, groups=gs, t=time.time())
+        self._write()
+
+    def review_list(self):
+        lr = self._settings.get('last_run') or {}
+        return [dict(i=i, name=os.path.basename(it['dst']), folder=os.path.basename(os.path.dirname(it['dst'])), warn=bool(it.get('warn')), edited=it.get('edited'))
+                for i, it in enumerate(lr.get('items', [])) if os.path.exists(it['dst'])]
+
+    def review_thumb(self, i, which='after', size=320):
+        try:
+            it = self._settings['last_run']['items'][int(i)]
+            p = it['dst'] if which == 'after' else it['orig']
+            key = (p, os.path.getmtime(p), size)
+            tc = self.__dict__.setdefault('_rv_thumbs', {})
+            if key not in tc:
+                im = Image.open(p)
+                im.draft('RGB', (size * 2, size * 2))
+                im = im.convert('RGB')
+                im.thumbnail((size, size), Image.LANCZOS)
+                if len(tc) > 600:
+                    tc.clear()
+                tc[key] = _b64jpg(im, 84)
+            return tc[key]
+        except Exception:
+            return ''
+
+    def review_redo(self, i, kind):
+        """kind: 'plain' = 얼굴·몸 보정만 빼고 다시 (색감·배경·확대는 그대로) / 'full' = 그때 설정 그대로 다시"""
+        if self._running:
+            return dict(ok=False, why='처리가 끝난 뒤에 할 수 있어요')
+        try:
+            lr = self._settings['last_run']; it = lr['items'][int(i)]; g = lr['groups'][it['g']]
+            if not os.path.exists(it['orig']):
+                return dict(ok=False, why='원본 파일을 못 찾았어요: ' + it['orig'])
+            o = dict(g['opts'])
+            if kind == 'plain':
+                for k in ('nose', 'head', 'widen', 'neck', 'faceshape'):
+                    o[k] = False
+            o['pairs'] = [(it['orig'], it['dst'])]
+            self._running = True
+            try:
+                st = self._engine.run_batch([], g['params'], o, lambda s_: None, threading.Event())
+            finally:
+                self._running = False
+            if st.get('failed'):
+                return dict(ok=False, why='; '.join(st.get('errors') or []))
+            it['edited'] = 'plain' if kind == 'plain' else None
+            self._write()
+            return dict(ok=True)
+        except Exception as e:
+            _log_error('다시 처리', e)
+            return dict(ok=False, why=str(e))
+
+    def edit_open(self, i, maxw=1100):
+        """손으로 고치기 시작: 보정된 결과 그림을 열고 캐릭터를 한 번 오려 둠"""
+        import head
+        it = self._settings['last_run']['items'][int(i)]
+        im = Image.open(it['dst']).convert('RGB')
+        W, H = im.size
+        sm = im.resize((maxw, round(H * maxw / W)), Image.LANCZOS) if W > maxw else im
+        rgb = np.asarray(sm, np.float32) / 255.0
+        alpha = head.segment((rgb * 255 + 0.5).astype(np.uint8)) if core.head_available() else None
+        self._ed = dict(i=int(i), rgb=rgb, alpha=alpha)
+        return dict(before=_b64jpg(sm), w=W, h=H)
+
+    def edit_render(self, strokes, char_only=True):
+        import head
+        e = getattr(self, '_ed', None)
+        if not e:
+            return dict(error='열린 그림이 없어요')
+        try:
+            head.set_mode('fast', e['alpha'])
+            try:
+                out = head.brush_apply(e['rgb'], e['alpha'], strokes, char_only)
+            finally:
+                head.set_mode(None)
+            return dict(after=_b64jpg(Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8))))
+        except Exception as ex:
+            _log_error('손으로 고치기', ex)
+            return dict(error=str(ex))
+
+    def edit_save(self, strokes, char_only=True):
+        """원래 크기로 다시 계산해서 결과 파일에 덮어씀 (AI 메우기까지)"""
+        import head
+        e = getattr(self, '_ed', None)
+        if not e:
+            return dict(ok=False, why='열린 그림이 없어요')
+        try:
+            it = self._settings['last_run']['items'][e['i']]
+            dst = it['dst']
+            im, meta = core.open_image(dst)
+            a_ch = im.getchannel('A') if im.mode == 'RGBA' else None
+            rgb = np.asarray(im.convert('RGB'), np.float32) / 255.0
+            alpha = head.segment((rgb * 255 + 0.5).astype(np.uint8)) if (char_only and core.head_available()) else None
+            out = head.brush_apply(rgb, alpha, strokes, char_only)
+            res = Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8))
+            if a_ch is not None:
+                res.putalpha(a_ch)
+            tmp = dst + '.보정중' + os.path.splitext(dst)[1]
+            core.save_image(res, tmp, meta, False)
+            os.replace(tmp, dst)
+            it['edited'] = 'manual'
+            self._write()
+            return dict(ok=True)
+        except Exception as ex:
+            _log_error('손으로 고치기 저장', ex)
+            return dict(ok=False, why=str(ex))
+
     def _push(self, fn, data):
         try:
             self._win.evaluate_js(f'{fn}({json.dumps(data, ensure_ascii=False)})')
@@ -707,6 +831,8 @@ class Api:
         try:
             self._push('onProgress', dict(n=0, total=len(jobs), done=0, skipped=0, failed=0, current='준비 중…', eta=None, elapsed=0))
             st = self._engine.run_batch(jobs, params, opts, prog, self._cancel)
+            self._remember_run([(params, opts, st.pop('outputs', []), st.get('review'))])
+            st['outputs_n'] = len((self._settings.get('last_run') or {}).get('items', []))
             root = jobs[0][1]
             if opts.get('mode') == 'inplace':
                 st['open'] = root if os.path.isdir(root) else os.path.dirname(root)

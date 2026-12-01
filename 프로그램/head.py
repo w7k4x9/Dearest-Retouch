@@ -444,6 +444,39 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
     return np.clip(rgb * (1 - touched) + out * touched, 0, 1)
 
 
+def brush_field(h, w, strokes):
+    """손 유동화 붓 자국 → 역매핑 (mx, my). strokes: [x, y, dx, dy, r, s] (가로 길이로 나눈 비율 좌표)
+    붓 가운데일수록 많이, 가장자리로 갈수록 부드럽게 끌린 방향으로 밀어요. 자국을 차례로 겹쳐 적용."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    mx, my = xx.copy(), yy.copy()
+    for st in strokes or []:
+        x, y, dx, dy, r, s = [float(v) for v in st[:6]]
+        cx, cy, R = x * w, y * w, max(2.0, r * w)
+        vx, vy = dx * w * s, dy * w * s
+        x0, x1 = int(max(0, cx - R - 1)), int(min(w, cx + R + 2))
+        y0, y1 = int(max(0, cy - R - 1)), int(min(h, cy + R + 2))
+        if x1 <= x0 or y1 <= y0 or (abs(vx) + abs(vy)) < 1e-4:
+            continue
+        sx, sy = xx[y0:y1, x0:x1], yy[y0:y1, x0:x1]
+        f = np.clip(1 - ((sx - cx) ** 2 + (sy - cy) ** 2) / (R * R), 0, 1) ** 2
+        qx, qy = (sx - vx * f).astype(np.float32), (sy - vy * f).astype(np.float32)
+        nx = cv2.remap(mx, qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        ny = cv2.remap(my, qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        mx[y0:y1, x0:x1] = nx; my[y0:y1, x0:x1] = ny
+    return mx, my
+
+
+def brush_apply(rgb, alpha, strokes, char_only=True):
+    """손 유동화 적용. char_only 면 캐릭터만 옮기고 배경은 그대로, 비켜서 드러난 곳만 메움 (머리·어깨 보정과 같은 방식)"""
+    h, w = rgb.shape[:2]
+    if not strokes:
+        return rgb
+    mx, my = brush_field(h, w, strokes)
+    if not char_only or alpha is None:
+        return cv2.remap(rgb.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    return _composite(rgb.astype(np.float32), alpha, mx, my, None, fh=0.2 * min(h, w))
+
+
 def widen(rgb, L, amount, alpha=None):
     """어깨 넓히기. amount 0..0.3. 얼굴·머리는 그대로.
     어깨 점(자세 인식 AI → 없으면 실루엣)을 찾아서, 어깨선 방향으로(몸이 기울면 기운 대로),

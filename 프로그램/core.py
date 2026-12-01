@@ -340,8 +340,11 @@ class Engine:
         colors = {k: v for k, v in (opts.get('colors') or {}).items() if v and (v.get('hair', {}).get('on') or v.get('eyes', {}).get('on')
                   or any(cc.get('on', True) for cc in v.get('clothes') or []))}
         do_color = bool(colors) and nose_available()
-        total = len(jobs)
-        stats = dict(done=0, skipped=0, failed=0, total=total, errors=[], t0=time.time(), current='', nose_fixed=0, nose_noface=0, noface_files=[], head_done=0, widen_done=0, recolored=0, review=[])
+        pairs = opts.get('pairs')          # [(원본, 저장할 곳)] 을 직접 주면 그 장만 다시 처리 (결과 훑어보기에서 씀)
+        if pairs:
+            mode = 'new'
+        total = len(pairs) if pairs else len(jobs)
+        stats = dict(done=0, skipped=0, failed=0, total=total, errors=[], t0=time.time(), current='', nose_fixed=0, nose_noface=0, noface_files=[], head_done=0, widen_done=0, recolored=0, review=[], outputs=[])
         lock = threading.Lock()
 
         def report(name, kind, err=None):
@@ -380,6 +383,8 @@ class Engine:
                         shutil.copy2(src, bk + '.tmp')
                         os.replace(bk + '.tmp', bk)
                 os.replace(tmp, dst)
+                with lock:
+                    stats['outputs'].append(dict(src=src, dst=dst, orig=(bk if mode == 'inplace' else src)))
                 report(os.path.basename(src), 'done')
             except Exception as e:
                 try:
@@ -483,7 +488,9 @@ class Engine:
         pending = []
         todo = []
         _trace(None)
-        for src, root in jobs:
+        if pairs:
+            todo = [(a_, b_) for a_, b_ in pairs]
+        for src, root in ([] if pairs else jobs):
             dst = out_path_for(src, root, mode, opts.get('out_dir'))
             if already_done(src, dst):
                 report(os.path.basename(src), 'skipped')
@@ -520,7 +527,7 @@ class Engine:
             f.result()
         pending.clear()
         post.shutdown(); load.shutdown(wait=False, cancel_futures=True)
-        if stats['review']:
+        if stats['review'] and jobs:
             try:
                 root0 = jobs[0][1] if os.path.isdir(jobs[0][1]) else os.path.dirname(jobs[0][1])
                 rdir = root0 if mode == 'inplace' else os.path.dirname(out_path_for(jobs[0][0], jobs[0][1], mode, opts.get('out_dir')))
