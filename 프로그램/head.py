@@ -817,7 +817,6 @@ FACE_OVAL_IDX = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397,
 
 
 ANCHOR_V = 0.3
-CUT_STRETCH = 3.0     # 위가 잘린 컷: 화면 위 끝 머리카락 띠의 평균 늘림 배율 (클수록 띠가 얇음)
 MAX_HEAD, MAX_NECK, MAX_WIDEN = 0.15, 0.25, 0.15   # 슬라이더 안전 범위 (예전 프리셋 값도 여기서 잘림)
 
 
@@ -876,7 +875,10 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     fc = L[FACE_OVAL_IDX].astype(np.float32).mean(0)
     cu = float((fc - chin) @ rt); cv = float((fc - chin) @ up)
     # 세로 중심은 턱 가까이: 머리가 목 위에 앉은 채로 작아져요. (얼굴 가운데로 오므리면 턱이 올라가서 목이 길어 보였음)
-    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh)) * ANCHOR_V
+    # 포토샵 유동화 '오목'처럼 머리(얼굴+머리카락) 한가운데에 브러시를 대고 오므려요.
+    # 정수리 높이: 위가 잘린 컷은 화면 밖이라 얼굴 높이로 어림해요 (정수리 내리기에 씀).
+    crown_v = max(v1, 1.45 * fh) if (alpha is not None and (alpha[0:2] > 0.5).sum() > 2 * 0.25 * fh) else v1
+    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh))      # 1.6 때처럼 얼굴 가운데 (더 위로 잡으면 턱이 올라가 목이 길어 보임)
     # 머리(머리카락 포함) 끝까지의 거리 → 타원 크기. 턱까지는 꼭 들어가게.
     a = float(np.clip(max(cu - u0, u1 - cu), 0.55 * fh, 1.3 * fh))
     b_up = float(np.clip(v1 - cv, 0.6 * fh, 1.3 * fh))
@@ -925,34 +927,34 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     # 머리카락이 위 테두리에 닿아 잘린 컷인지 (정수리 누르기와 상관없이 판단)
     # 머리 몇 가닥만 닿은 건 잘린 컷이 아님 (머리 덩어리가 얼굴 폭의 1/4 이상 닿아야)
     cut_top = alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 2 * 0.25 * fh)
-    if cut_top:
-        pass   # 아래(px, py 계산 뒤)에서 처리
-    elif crown > 0.001:
-        # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
-        tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
-        tp = float(np.clip(crown * tall, 0, 0.45))
-        d0 = (fh - cv) * k                          # 결과 그림에서 이마선 높이(가운데 기준)
-        ramp = _ss((dv - d0) / (0.15 * fh))
-        sv = sv + np.maximum(dv - d0, 0) * tp * ramp * (1 - t) * g
     px = chin[0] + (su + cu) * rt[0] + (sv + cv) * up[0]
     py = chin[1] + (su + cu) * rt[1] + (sv + cv) * up[1]
-    if cut_top:
-        # 위가 잘린 컷: 머리 전체(이마·얼굴·머리카락)는 정수리~턱이 같은 배율로 줄어요. 화면 밖에 있던 정수리 쪽 머리카락이
-        # 그만큼 내려와야 하는데 그림이 없으니, 화면 위 끝의 얇은 머리카락 띠만 세로로 늘여 채워요 (이마는 안 늘어남).
-        # 늘이는 방향은 화면 세로 (테두리가 가로선이라 고개가 기울어도 비스듬한 자국이 안 생김)
-        D = np.maximum(-py[0], 0).astype(np.float32)        # 각 세로줄에서 모자란 만큼(픽셀)
-        Dm = float(np.percentile(D, 90)) if D.size else 0.0
-        if Dm > 1.0:
-            st = CUT_STRETCH
-            yS = max(4, int(min(np.ceil(Dm * st / (st - 1.0)), h // 3)))   # 위 끝에서 이만큼만 늘임
-            A = py[yS].astype(np.float32); B = np.clip(py[yS + 1] - py[yS], 0.3, 2.0)
-            m0 = np.clip(A / yS, 0.2, None)
-            tt = (np.arange(yS, dtype=np.float32) / yS)[:, None]
-            # 띠 [0,yS] → 원본 [0, py[yS]] 3차 곡선 (아래 끝은 원래 기울기로 매끄럽게 이어짐)
-            h10 = tt ** 3 - 2 * tt ** 2 + tt; h01 = -2 * tt ** 3 + 3 * tt ** 2; h11 = tt ** 3 - tt ** 2
-            sy = h10 * yS * m0[None] + h01 * A[None] + h11 * yS * B[None]
-            sy = np.maximum.accumulate(np.maximum(sy, 0), axis=0)
-            py = py.copy(); py[:yS] = np.minimum(sy, py[yS][None])
+    if crown > 0.001:
+        # 정수리 내리기: 오므린 뒤 정수리 쪽 머리를 포토샵 '뒤틀기' 브러시로 아래로 밀어 내려요.
+        # 이마선 아래(이마·얼굴)는 안 움직이고, 이마선 위 머리카락만 내려와요.
+        # 위가 잘린 컷은 화면 위 끝은 붙잡고 그 사이 머리를 아래로 밀어요 (위 끝이 일자로 드러나지 않게).
+        cc = float(np.clip(crown, 0, 0.45))
+        vd = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1] - cv     # 결과 그림 기준 세로 (가운데 기준)
+        ud = (xx - chin[0]) * rt[0] + (yy - chin[1]) * rt[1] - cu
+        d_fore = (fh - cv) * k                                       # 결과 그림에서 이마선
+        if cut_top:
+            ue, ve = float(up[0]), float(up[1])
+            to_top = np.where(-ve > 1e-6, yy / max(-ve, 1e-6), 1e9)  # 위쪽으로 화면 끝까지 거리
+            E = vd + np.minimum(to_top, 1e9)
+            x = np.clip((vd - d_fore) / np.maximum(E - d_fore, 1.0), 0, 1)
+            prof = np.sin(np.pi * x)                                 # 이마선·위 끝 0, 가운데 1
+            span = np.maximum(E - d_fore, 1.0)
+            Dv = cc * 0.5 * span * prof
+        else:
+            top_v = (crown_v - cv) * k                               # 결과 그림에서 정수리
+            ramp = _ss((vd - d_fore) / max(0.25 * (top_v - d_fore), 0.05 * fh))
+            Dv = cc * 0.6 * max(top_v - d_fore, 0.1 * fh) * ramp
+        Dv = Dv * (1 - _ss((np.abs(ud) - a * k) / (0.5 * fh)))       # 머리 폭 밖은 서서히 0
+        qx = (xx + up[0] * Dv).astype(np.float32); qy = (yy + up[1] * Dv).astype(np.float32)
+        px = cv2.remap(px.astype(np.float32), qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        py = cv2.remap(py.astype(np.float32), qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        t = cv2.remap(t.astype(np.float32), qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        t = np.minimum(t, 1 - np.clip(Dv / max(0.02 * fh, 1.0), 0, 1))
     # 화면 가장자리는 움직이지 않게(밖에서 끌어올 그림이 없으니 번짐 방지)
     edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
     f = np.clip(edge / max(4.0, 0.3 * fh), 0, 1); f = f * f * (3 - 2 * f)
@@ -966,8 +968,6 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         for side, sl, dist_ in (('top', (slice(0, 2), slice(None)), yy), ('bottom', (slice(h - 2, h), slice(None)), h - 1 - yy),
                                 ('left', (slice(None), slice(0, 2)), xx), ('right', (slice(None), slice(w - 2, w)), w - 1 - xx)):
             if ((alpha[sl] > 0.5) & inf[sl]).sum() > 0.02 * fh:
-                if side == 'top' and cut_top:
-                    continue        # 위가 잘린 컷: 세로는 위 끝에서 이미 제자리, 가로는 머리와 같이 좁아져야 해요
                 if side == 'top' and not cut_top:
                     # 머리 몇 가닥만 위 테두리에 닿은 컷에서 정수리를 누를 땐 위 테두리를 붙잡지 않아요
                     # (붙잡으면 가닥 끝이 위에 떨어져 남음). 테두리에서 잘려 있던 가닥 끝만 살짝 흐리게.
