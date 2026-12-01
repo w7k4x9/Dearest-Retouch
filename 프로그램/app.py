@@ -926,6 +926,31 @@ class Api:
         self._win.minimize()
 
     def win_max(self):
+        # 테두리 없는 창은 윈도우 '최대화'를 하면 작업 표시줄(시작 버튼)까지 덮어요 → 작업 영역(작업 표시줄 뺀 곳)에 직접 맞춰요
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+                from ctypes import wintypes
+                u32 = ctypes.windll.user32
+                hwnd = wintypes.HWND(int(str(self._win.native.Handle.ToInt64())))
+                if self._max and getattr(self, '_prev_rect', None):
+                    x, y, w, h = self._prev_rect
+                    u32.SetWindowPos(hwnd, None, x, y, w, h, 0x0014)
+                else:
+                    r = wintypes.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
+                    self._prev_rect = (r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+                    class MI(ctypes.Structure):
+                        _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT), ('rcWork', wintypes.RECT), ('dwFlags', wintypes.DWORD)]
+                    u32.MonitorFromWindow.restype = wintypes.HMONITOR
+                    mi = MI(); mi.cbSize = ctypes.sizeof(MI)
+                    u32.GetMonitorInfoW(u32.MonitorFromWindow(hwnd, 2), ctypes.byref(mi))
+                    wk = mi.rcWork
+                    u32.SetWindowPos(hwnd, None, wk.left, wk.top, wk.right - wk.left, wk.bottom - wk.top, 0x0014)
+                self._max = not self._max
+                return self._max
+            except Exception as e:
+                _log_error('창 최대화', e)
         if self._max:
             self._win.restore()
         else:
