@@ -134,6 +134,12 @@ svg{display:block}
 .sec-h .chev{transition:transform .15s;color:var(--text3)}
 .sec.closed .chev{transform:rotate(-90deg)}
 .sec.closed .sec-b{display:none}
+.sec .adv{display:none}
+.sec.showadv .adv{display:block}
+.sec.showadv .opt.adv{display:flex}
+.secsum{color:var(--accent)}
+#faceSum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;padding-left:10px;color:var(--text2)}
+.sec-h{white-space:nowrap}
 .sec-h .rt{margin-left:auto;font-weight:400}
 .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .pt{position:relative;border-radius:8px;padding:0;border:0;background:none;text-align:left}
@@ -311,8 +317,8 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="modrow" id="modRow" style="display:none"><span class="muted"><span id="modName"></span> · 수정됨</span><button class="btn" onclick="openSave()">프리셋으로 저장…</button></div>
         </div>
       </section>
-      <section class="sec">
-        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>색감</div>
+      <section class="sec closed" id="secTint">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>색감<span class="rt tiny secsum"></span></div>
         <div class="sec-b">
           <div class="sl" data-k="tint_hue"><div class="lb"><span>틴트 색</span><div class="dots" id="tintDots"></div></div><input type="range" class="hue" min="0" max="360" step="1"></div>
           <div class="sl" data-k="tint_amt"><div class="lb"><span>틴트 세기</span><span class="v"></span></div><input type="range" min="0" max="15" step="0.1"></div>
@@ -320,15 +326,15 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="sl" data-k="shadow_amt"><div class="lb"><span>그림자 세기</span><span class="v"></span></div><input type="range" min="0" max="12" step="0.1"></div>
         </div>
       </section>
-      <section class="sec">
-        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>채도</div>
+      <section class="sec closed" id="secSat">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>채도<span class="rt tiny secsum"></span></div>
         <div class="sec-b">
           <div class="sl" data-k="sat"><div class="lb"><span>전체 채도</span><span class="v"></span></div><input type="range" min="0.5" max="1.2" step="0.01"></div>
           <div class="sl" data-k="strong"><div class="lb"><span>튀는 색 남기기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
         </div>
       </section>
-      <section class="sec">
-        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>톤</div>
+      <section class="sec closed" id="secTone">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>톤<span class="rt tiny secsum"></span></div>
         <div class="sec-b">
           <div class="sl" data-k="bright"><div class="lb"><span>밝기</span><span class="v"></span></div><input type="range" min="-0.5" max="0.5" step="0.01"></div>
           <div class="sl" data-k="contrast"><div class="lb"><span>대비</span><span class="v"></span></div><input type="range" min="0.8" max="1.25" step="0.01"></div>
@@ -368,32 +374,32 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
         </div>
       </section>
       <section class="sec" id="secFace">
-        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>얼굴·몸</div>
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>얼굴·몸<span class="rt tiny" id="faceSum"></span></div>
         <div class="sec-b">
           <div class="opt"><span>코 광택 지우기</span><input type="checkbox" class="sw" id="nose" onchange="onFx()"></div>
           <div id="noseOpts">
             <div class="fx sl" data-f="nose_amt"><div class="lb"><span>지우는 세기</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
-            <div class="fx sl" data-f="nose_sens"><div class="lb"><span>찾는 민감도</span><span class="v"></span></div><input type="range" min="0.6" max="1.6" step="0.01"></div>
+            <div class="fx sl adv" data-f="nose_sens"><div class="lb"><span>찾는 민감도</span><span class="v"></span></div><input type="range" min="0.6" max="1.6" step="0.01"></div>
             <input type="checkbox" id="showMask" hidden>
             <div class="note" id="noseStatus"></div>
           </div>
           <div class="opt" style="margin-top:6px"><span>머리 작게</span><input type="checkbox" class="sw" id="head" onchange="onFx()"></div>
           <div id="headOpts">
             <div class="fx sl" data-f="head_amt"><div class="lb"><span>줄이는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.2" step="0.005"></div>
-            <div class="fx sl" data-f="head_top"><div class="lb"><span>정수리 누르기 (뜬 머리)</span><span class="v"></span></div><input type="range" min="0" max="0.4" step="0.01"></div>
-            <div class="opt sub"><span>배경은 그대로 (드러난 곳 AI로 메우기)</span><input type="checkbox" class="sw" id="headFill" onchange="onFx()"></div>
+            <div class="fx sl adv" data-f="head_top"><div class="lb"><span>정수리 누르기 (뜬 머리)</span><span class="v"></span></div><input type="range" min="0" max="0.4" step="0.01"></div>
+            <div class="opt sub adv"><span>배경은 그대로 (드러난 곳 AI로 메우기)</span><input type="checkbox" class="sw" id="headFill" onchange="onFx()"></div>
             <div class="note" id="headStatus">셀카 앱 “얼굴 작게”처럼 머리카락까지 얼굴 쪽으로 부드럽게 오므려요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>어깨 넓히기 (가로)</span><input type="checkbox" class="sw" id="widen" onchange="onFx()"></div>
           <div id="widenOpts">
             <div class="fx sl" data-f="widen_amt"><div class="lb"><span>넓히는 정도</span><span class="v"></span></div><input type="range" min="0.02" max="0.25" step="0.005"></div>
             <div class="note" id="widenWarn" style="color:#b25000;display:none"></div>
-            <div class="note">자세 인식 AI로 어깨를 찾아, 어깨 둥근 부분에 유동화 “부풀리기” 붓을 대요. 목·얼굴은 그대로예요. “바뀐 곳”을 켜면 찾은 어깨 점이 파란 점으로 보여요.</div>
+            <div class="note adv">자세 인식 AI로 어깨를 찾아, 어깨 둥근 부분에 유동화 “부풀리기” 붓을 대요. 목·얼굴은 그대로예요. “바뀐 곳”을 켜면 찾은 어깨 점이 파란 점으로 보여요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>목 굵게</span><input type="checkbox" class="sw" id="neckOn" onchange="onFx()"></div>
           <div id="neckOpts">
             <div class="fx sl" data-f="neck_amt"><div class="lb"><span>굵기</span><span class="v"></span></div><input type="range" min="0.05" max="0.5" step="0.01"></div>
-            <div class="note">턱 바로 아래부터 쇄골 위까지, 목 옆선만 바깥으로 넓혀요. 목 앞에 손이 있으면 손은 그대로예요.</div>
+            <div class="note adv">턱 바로 아래부터 쇄골 위까지, 목 옆선만 바깥으로 넓혀요. 목 앞에 손이 있으면 손은 그대로예요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>얼굴형 다듬기</span><input type="checkbox" class="sw" id="faceOn" onchange="onFx()"></div>
           <div id="faceOpts">
@@ -402,14 +408,15 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
             <div class="fx sl" data-f="face_gap"><div class="lb"><span>미간</span><span class="v"></span></div><input type="range" min="-0.2" max="0.2" step="0.005"></div>
             <div class="fx sl" data-f="face_eye"><div class="lb"><span>눈 크기</span><span class="v"></span></div><input type="range" min="-0.15" max="0.25" step="0.005"></div>
             <div class="fx sl" data-f="face_mid"><div class="lb"><span>중안부 길이</span><span class="v"></span></div><input type="range" min="-0.2" max="0.15" step="0.005"></div>
-            <div class="note">모두 가운데(0)가 그대로예요. 왼쪽은 좁게·작게·짧게, 오른쪽은 넓게·크게·길게. 남자답게 하려면 턱 너비를 + 로 올려요. 더블클릭하면 0으로.</div>
+            <div class="note adv">모두 가운데(0)가 그대로예요. 왼쪽은 좁게·작게·짧게, 오른쪽은 넓게·크게·길게. 남자답게 하려면 턱 너비를 + 로 올려요. 더블클릭하면 0으로.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>배경 흐림 (인물 모드)</span><input type="checkbox" class="sw" id="bgOn" onchange="onFx()"></div>
           <div id="bgOpts">
             <div class="fx sl" data-f="bg_blur"><div class="lb"><span>흐림 세기</span><span class="v"></span></div><input type="range" min="0" max="1.5" step="0.01"></div>
             <div class="fx sl" data-f="bg_desat"><div class="lb"><span>배경 채도 빼기</span><span class="v"></span></div><input type="range" min="0" max="0.6" step="0.01"></div>
-            <div class="note">인물(머리카락 끝까지)은 그대로 두고 배경만 흐리게 해서 뎁스를 줘요. 인물에서 멀수록 조금 더 흐려져요.</div>
+            <div class="note adv">인물(머리카락 끝까지)은 그대로 두고 배경만 흐리게 해서 뎁스를 줘요. 인물에서 멀수록 조금 더 흐려져요.</div>
           </div>
+          <div style="margin-top:8px"><button class="linkbtn" style="padding:2px 0;color:var(--text2)" onclick="toggleAdv(this)">세부 조절 보기</button></div>
         </div>
       </section>
       <section class="sec">
@@ -544,7 +551,7 @@ const FMT = {
 window.addEventListener('pywebviewready', init);
 async function init(){
   const st = await api('get_state');
-  S.presets = st.presets; S.user = st.user_presets || {};
+  S.presets = st.presets; S.user = st.user_presets || {}; S.pfx = st.preset_fx || {};
   const L = st.last || {};
   S.preset = (L.preset && (S.presets[L.preset]||S.user[L.preset])) ? L.preset : '블루 뉴트럴';
   S.params = Object.assign({}, presetParams(S.preset), L.params || {});
@@ -642,9 +649,26 @@ function syncSliders(skip){
     row.classList.toggle('changed', Math.abs(v - base[k]) > 1e-6);
   });
   $$('#tintDots .dot').forEach(d => d.classList.toggle('on', Math.abs(+d.dataset.h - S.params.tint_hue) < 1));
-  const mod = Object.keys(base).some(k => Math.abs(S.params[k] - base[k]) > 1e-6);
+  // 접힌 칸 제목 옆에 '수정됨' 표시 (프리셋과 다르면)
+  [['#secTint',['tint_hue','tint_amt','shadow_hue','shadow_amt']],['#secSat',['sat','strong']],['#secTone',['bright','contrast','matte','hi_roll','mix']]].forEach(([id, ks]) => {
+    const el = $(id + ' .secsum'); if (el) el.textContent = ks.some(k => Math.abs(S.params[k] - base[k]) > 1e-6) ? '수정됨' : ''; });
+  updMod();
+}
+function fxSnap(){ const fx = {}; FOLDER_FX.forEach(k => { if (S.fx[k] !== undefined) fx[k] = S.fx[k]; }); return fx; }
+function updMod(){
+  if (!S.params) return;
+  const base = presetParams(S.preset), pf = (S.pfx || {})[S.preset];
+  const mod = Object.keys(base).some(k => Math.abs(S.params[k] - base[k]) > 1e-6)
+    || (!!pf && Object.keys(pf).some(k => typeof pf[k] === 'number' ? Math.abs((S.fx[k] ?? 0) - pf[k]) > 1e-6 : !!S.fx[k] !== !!pf[k]));
   $('#modRow').style.display = mod ? 'flex' : 'none'; $('#modName').textContent = S.preset;
 }
+function faceSummary(){
+  const f = S.fx, pc = v => Math.round(v * 100) + '%';
+  const on = [f.nose ? '코' : null, f.head ? '머리 ' + pc(f.head_amt) : null, f.widen ? '어깨 ' + pc(f.widen_amt) : null,
+              f.neck ? '목 ' + pc(f.neck_amt) : null, f.faceshape ? '얼굴형' : null, f.bg ? '배경 흐림' : null].filter(Boolean);
+  $('#faceSum').textContent = on.length ? on.join(' · ') : '꺼짐';
+}
+function toggleAdv(b){ const sec = b.closest('.sec'); sec.classList.toggle('showadv'); b.textContent = sec.classList.contains('showadv') ? '세부 조절 숨기기' : '세부 조절 보기'; }
 const sgn = v => (v > 0.0005 ? '+' : '') + Math.round(v*100) + '%';
 const FXFMT = {nose_amt:v=>Math.round(v*100)+'%', nose_sens:v=>Math.round(v*100)+'%', head_amt:v=>Math.round(v*100)+'%', head_top:v=>Math.round(v*100)+'%', bg_blur:v=>Math.round(v*100)+'%', neck_amt:v=>'+'+Math.round(v*100)+'%', face_w:sgn, face_jaw:sgn, face_gap:sgn, face_eye:sgn, face_mid:sgn, bg_desat:v=>Math.round(v*100)+'%', widen_amt:v=>Math.round(v*100)+'%'};
 const FXDEF = {nose_amt:1, nose_sens:1, head_amt:0.08, head_top:0.15, bg_blur:0.5, bg_desat:0.25, neck_amt:0.2, face_w:0, face_jaw:0, face_gap:0, face_eye:0, face_mid:0, widen_amt:0.08};
@@ -666,6 +690,7 @@ function syncFx(){
   $('#noseOpts').style.display = S.fx.nose || !S.noseOk ? '' : 'none';
   $$('.sl.fx').forEach(row => { const k = row.dataset.f, inp = row.querySelector('input'); inp.value = S.fx[k];
     inp.style.setProperty('--p', ((S.fx[k] - inp.min) / (inp.max - inp.min) * 100) + '%'); row.querySelector('.v').textContent = FXFMT[k](S.fx[k]); });
+  faceSummary(); updMod();
 }
 function toggleDiff(){ S.fx.show_mask = !S.fx.show_mask; syncFx(); requestPreview(); saveLast(); }
 function onFx(){ S.fx.neck = $('#neckOn').checked; S.fx.faceshape = $('#faceOn').checked; S.fx.bg = $('#bgOn').checked; S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
@@ -693,8 +718,9 @@ function buildPresets(){
     b.onclick = e => {
       if (e.target.classList.contains('x')) return delPreset(b.dataset.n);
       S.preset = b.dataset.n; S.params = presetParams(S.preset);
+      if (S.pfx[S.preset]) Object.assign(S.fx, S.pfx[S.preset]);      // 저장해 둔 얼굴·몸·배경 설정까지 한 번에
       $$('#presetGrid .pt').forEach(x => x.classList.toggle('on', x === b));
-      syncSliders(); requestPreview(); saveLast();
+      syncSliders(); syncFx(); requestPreview(); saveLast();
     };
   });
   refreshPresetThumbs();
@@ -712,15 +738,16 @@ async function refreshPresetThumbs(){
   }
 }
 function openSave(){
-  ask('프리셋으로 저장', '지금 슬라이더 값을 새 프리셋으로 저장해요. 같은 이름이 있으면 덮어써요.', true, S.preset === '보정 없음' ? '내 프리셋' : S.preset + ' 수정', async name => {
+  ask('프리셋으로 저장', '지금 색감과 얼굴·몸·배경 설정을 한 세트로 저장해요. 다음부터는 이 프리셋 하나만 누르면 전부 들어가요. 같은 이름이 있으면 덮어써요.', true, S.preset === '보정 없음' ? '내 프리셋' : (S.user[S.preset] ? S.preset : S.preset + ' 수정'), async name => {
     if (!name) return;
-    await api('save_preset', name, S.params);
-    S.user[name] = Object.assign({}, S.params); S.preset = name; buildPresets(); syncSliders(); saveLast();
+    const fx = fxSnap();
+    await api('save_preset', name, S.params, fx);
+    S.user[name] = Object.assign({}, S.params); S.pfx[name] = fx; S.preset = name; buildPresets(); syncSliders(); syncFx(); saveLast();
   }, '저장');
 }
 function delPreset(n){
   ask(`'${n}' 프리셋을 지울까요?`, '저장된 프리셋만 지워지고, 이미지는 그대로예요.', false, '', async () => {
-    await api('delete_preset', n); delete S.user[n];
+    await api('delete_preset', n); delete S.user[n]; delete S.pfx[n];
     if (S.preset === n){ S.preset = '블루 뉴트럴'; S.params = presetParams(S.preset); syncSliders(); requestPreview(); }
     buildPresets(); saveLast();
   }, '지우기');

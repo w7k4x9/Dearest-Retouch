@@ -312,7 +312,7 @@ def apply_pil(im, amount, L=None, alpha=None, fill=True, top=0.0):
 
 # ------------------------------------------------------------------ 어깨 넓히기
 _CLEAN_PLATE = True   # 머리 줄이기: 캐릭터 전체를 지운 배경 위에 다시 올리기
-_FILL_WIN = 0     # 0 이면 한 번에(빠름), 숫자면 그 크기 조각으로 나눠(선명하지만 느림)
+_FILL_WIN = 640     # 0 이면 한 번에(빠름), 숫자면 그 크기 조각으로 나눠(선명하지만 느림)
 
 
 def _solid_inside(alpha, fh):
@@ -334,37 +334,94 @@ def _solid_inside(alpha, fh):
     return cv2.GaussianBlur(b.astype(np.float32), (0, 0), max(1.0, e * 0.5))
 
 
-def _composite(rgb, alpha, px, py, wm, fh=100.0, tiled=False, layer_alpha=None):
-    """캐릭터 층을 (px,py) 역매핑으로 옮기고, 비게 된 자리만 LaMa 로 채워 합성 (넓히기용: 빈자리가 작음)"""
-    old_c = cv2.dilate((alpha > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
-    a3 = alpha[..., None]
-    layer_tmp = np.dstack([rgb * a3, alpha])
-    warped = cv2.remap(layer_tmp, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    wa = warped[..., 3]
-    gap = old_c & (wa < (0.97 if tiled else 0.5)) & (wm > 0.02)   # 머리 줄이기: 옛 머리카락 반투명 자국(후광)까지 메움
+def clean_matte(alpha, L=None):
+    """분할 AI 알파를 '합성용'으로 정리.
+    AI 알파는 배경(타일 등)에 0.3~0.5 같은 애매한 값이 흩어져 있고, 흰 옷·피부 안쪽을 반투명하게 잡기도 해요.
+    그대로 합성에 쓰면 ① 배경이 반쯤 인물로 취급돼 같이 휘고 AI 배경이 섞여 뭉개지고 ② 옷·팔이 반투명해져 구멍처럼 비쳐요.
+    → 인물 덩어리 안쪽은 1, 바깥은 0, 테두리 몇 픽셀(머리카락 잔털)만 AI 알파 그대로."""
+    a = np.clip(alpha.astype(np.float32), 0, 1)
+    h, w = a.shape
+    b = (a > 0.5).astype(np.uint8)
+    n, lbl, st, _ = cv2.connectedComponentsWithStats(b, connectivity=8)
+    if n <= 1:
+        return a * 0
+    areas = st[1:, cv2.CC_STAT_AREA]
+    keep = np.zeros(n, bool)
+    keep[1:] = areas >= max(64, 0.03 * areas.max())          # 작은 얼룩(배경 잡티) 버림
+    if L is not None:
+        for q in (L[1], L[10], L[152]):
+            x, y = int(np.clip(q[0], 0, w - 1)), int(np.clip(q[1], 0, h - 1))
+            if lbl[y, x] > 0:
+                keep[lbl[y, x]] = True
+    b = keep[lbl].astype(np.uint8)
+    # 안쪽 구멍 메우기 (팔 사이로 보이는 큰 배경은 그대로)
+    ff = np.pad(b, 1, constant_values=0).copy()
+    cv2.floodFill(ff, np.zeros((h + 4, w + 4), np.uint8), (0, 0), 1)
+    holes = (ff[1:-1, 1:-1] == 0).astype(np.uint8)
+    hn, hl, hs, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
+    small = np.zeros(hn, bool); small[1:] = hs[1:, cv2.CC_STAT_AREA] < (0.03 * max(h, w)) ** 2
+    b = b | small[hl].astype(np.uint8)
+    r = max(2, int(round(0.004 * max(h, w))))
+    core = cv2.erode(b, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    near = cv2.dilate(b, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (6 * r + 1, 6 * r + 1)))
+    m = np.where(core > 0, 1.0, np.where(near > 0, a, 0.0)).astype(np.float32)
+    m = np.maximum(m, b.astype(np.float32) * np.clip(a * 2, 0, 1))   # 인물로 판정된 곳은 최소한 진하게
+    return m
+
+
+def _gate_from(alpha, kept, fh):
+    """kept(=person_only 결과)가 alpha 보다 줄어든 곳 = '사람이 아닌 것 같아서 움직이면 안 되는 곳'.
+    그곳만 움직임을 0 으로 만드는 0..1 게이트 (알파를 깎는 대신 움직임을 막음 → 잘못 판정돼도 구멍이 안 남)"""
+    if kept is None:
+        return None
+    ratio = np.where(alpha > 0.3, kept / np.maximum(alpha, 1e-3), 1.0).astype(np.float32)
+    g = np.clip(ratio, 0, 1)
+    g = cv2.erode(g, np.ones((5, 5), np.uint8))
+    return cv2.GaussianBlur(g, (0, 0), max(2.0, fh * 0.03))
+
+
+def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=None):
+    """캐릭터 층을 (px,py) 역매핑으로 옮기고, 캐릭터가 비켜서 드러난 자리만 LaMa 로 채워 합성.
+    원칙: ① 캐릭터 층의 알파는 정리한 '꽉 찬' 마스크 하나만 씀(옷·팔이 반투명해지지 않음)
+          ② 안 움직인 픽셀은 원본 그대로(배경 타일이 뭉개지지 않음)"""
+    h, w = rgb.shape[:2]
+    m = clean_matte(alpha)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    disp = np.hypot(px - xx, py - yy)
+    moved = (disp > 0.3).astype(np.uint8)
+    if moved.sum() == 0:
+        return rgb
+    pad = max(3, int(fh * 0.02))
+    moved_zone = cv2.dilate(moved, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad + 1, 2 * pad + 1))) > 0
+    wa = cv2.remap(m, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    old_c = cv2.dilate((m > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
+    gap = old_c & (wa < (0.97 if tiled else 0.5)) & moved_zone
     gap = cv2.morphologyEx(gap.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0   # 테두리 1px 잡티 무시
     if gap.sum() > 40:
         r = max(4, int(fh * 0.04))
-        hole = cv2.dilate(gap.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
+        ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        hole = cv2.dilate(gap.astype(np.uint8), ker) > 0
         if _CLEAN_PLATE:
-            # 캐릭터를 통째로 지운 '빈 배경'을 만든 뒤 그 위에 줄인 캐릭터를 올림 → 머리카락이 메운 곳에 번지지 않음
-            hole = hole | cv2.dilate(old_c.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))).astype(bool)
-        plate = (inpaint_tiled(rgb, hole, win=_FILL_WIN) if _FILL_WIN else inpaint(rgb, hole)) if tiled else inpaint(rgb, hole)
+            # 움직인 근처의 캐릭터 자리를 통째로 지운 '빈 배경'을 만들고 그 위에 옮긴 캐릭터를 올림 → 머리카락이 번지지 않음
+            hole = hole | ((cv2.dilate(old_c.astype(np.uint8), ker) > 0) & moved_zone)
+        if tiled and _FILL_WIN:
+            plate = inpaint_tiled(rgb, hole, win=_FILL_WIN)
+        else:
+            plate = inpaint(rgb, hole)
+        # 원래 순수 배경이던 곳은 원본 그대로
+        keep_bg = cv2.GaussianBlur(cv2.dilate((m > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 1.5)[..., None]
+        plate = rgb * (1 - keep_bg) + plate * keep_bg
     else:
         plate = rgb
-    # 인물 안쪽은 꽉 찬 불투명으로: 분할 AI 가 피부·옷 안쪽을 반투명하게 잡으면 옮길 때 배경이 비쳐 보였음
-    la = alpha if layer_alpha is None else layer_alpha
-    la = np.maximum(la, _solid_inside(alpha, fh) * (la > 0.02 if layer_alpha is not None else 1))
-    l3 = la[..., None]
+    l3 = m[..., None]
+    # 테두리(반투명 머리카락)만 배경색을 빼서 순수한 캐릭터 색으로, 안쪽은 원본 그대로
     fg = np.where(l3 > 0.02, (rgb - plate * (1 - l3)) / np.maximum(l3, 0.05), rgb)
     fg = np.where(l3 > 0.97, rgb, np.clip(fg, 0, 1))
-    warped = cv2.remap(np.dstack([fg * l3, la]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    warped = cv2.remap(np.dstack([fg * l3, m]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     wa = warped[..., 3]
-    # 원래 순수 배경이던 곳은 원본 그대로 (AI 가 메운 배경은 인물이 있던 자리에만) → 경계에 잘린 자국 없음
-    m = cv2.GaussianBlur(cv2.dilate((alpha > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 1.5)[..., None]
-    plate = rgb * (1 - m) + plate * m
     out = warped[..., :3] + plate * (1 - wa[..., None])
-    touched = cv2.dilate(((wm > 0.002) | gap).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
+    # 움직이지 않은 곳(과 메운 곳 밖)은 원본 픽셀 그대로
+    touched = (moved_zone | gap).astype(np.float32)
     touched = cv2.GaussianBlur(touched, (0, 0), 1.5)[..., None]
     return np.clip(rgb * (1 - touched) + out * touched, 0, 1)
 
@@ -429,9 +486,14 @@ def widen(rgb, L, amount, alpha=None):
         band = np.zeros((h, w), np.uint8)
         cv2.fillConvexPoly(band, np.round(quad).astype(np.int32), 1)
         band = cv2.GaussianBlur(band.astype(np.float32), (0, 0), max(3.0, half * 0.06))
-        alpha = person_only(alpha, L, fh, thin=True, hands=sh.get('hands') or []) * np.clip(band * 1.3, 0, 1)
+        alpha_full = alpha                                  # 합성은 깎지 않은 알파로 (깎으면 그 자리 옷·팔에 구멍이 남)
+        kept = person_only(alpha, L, fh, thin=True, hands=sh.get('hands') or [])
+        gate = _gate_from(alpha, kept, fh)                  # 문틀·막대처럼 사람 아닌 곳은 '안 움직이게'만
+        alpha = kept * np.clip(band * 1.3, 0, 1)            # (어깨 윗선 찾기용)
         mine = mine * np.clip(band * 1.3, 0, 1)
         body_w = cv2.GaussianBlur(np.clip(cv2.dilate(mine, np.ones((15, 15), np.uint8)), 0, 1).astype(np.float32), (0, 0), max(3.0, half * 0.08))
+        if gate is not None:
+            body_w = body_w * gate
         hands = [np.array(q, np.float32) for q in (sh.get('hands') or [])]
 
         # 부풀리기(포토샵 유동화 '부풀리기' 붓): 어깨 관절이 아니라 '보이는 어깨 둥근 부분' 위에 붓을 대요.
@@ -490,7 +552,7 @@ def widen(rgb, L, amount, alpha=None):
             sx_, sy_ = xx - Dx, yy - Dy
         px, py = sx_.astype(np.float32), sy_.astype(np.float32)
         wmv = np.clip(np.hypot(xx - px, yy - py) / max(1.0, A * 0.05), 0, 1).astype(np.float32)
-        out = _composite(rgb, alpha, px, py, wmv, fh)
+        out = _composite(rgb, alpha_full, px, py, wmv, fh)
         return out, dict(alpha=alpha, shoulders=sh, warn=warn)
     # (어깨 점을 못 믿을 때) 어깨선 방향 좌표만 늘림 (몸 가운데 기준)
     p = (xx - c[0]) * d[0] + (yy - c[1]) * d[1]
@@ -640,8 +702,12 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         py = yy + (py - yy) * ff
         # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
         wm = (1 - t).astype(np.float32)
-        ap = person_only(alpha, L, fh)                      # 인물에 붙은 문틀·소품은 배경으로 두고 그대로
-        out = _composite(rgb.astype(np.float32), ap, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
+        # 인물에 붙은 문틀·소품은 '안 움직이게'(알파를 깎지 않음 → 잘못 판정돼도 구멍이 안 남)
+        gate = _gate_from(alpha, person_only(alpha, L, fh), fh)
+        if gate is not None:
+            px = xx + (px - xx) * gate
+            py = yy + (py - yy) * gate
+        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True)
         return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
@@ -832,8 +898,11 @@ def neck(rgb, L, amount, alpha=None):
     px = (xx + (su - u) * rt[0]).astype(np.float32)
     py = (yy + (su - u) * rt[1]).astype(np.float32)
     wm = np.clip((sc - 1) / max(amount, 1e-3), 0, 1).astype(np.float32)
-    ap = person_only(alpha, L, fh)
-    return _composite(rgb.astype(np.float32), ap, px, py, wm, fh)
+    gate = _gate_from(alpha, person_only(alpha, L, fh), fh)
+    if gate is not None:
+        px = (xx + (px - xx) * gate).astype(np.float32)
+        py = (yy + (py - yy) * gate).astype(np.float32)
+    return _composite(rgb.astype(np.float32), alpha, px, py, wm, fh)
 
 
 def neck_pil(im, amount, L=None, alpha=None):

@@ -27,6 +27,12 @@ def apply(rgb, alpha, blur=0.5, desat=0.25, edge=0.5):
         return rgb
     h, w = rgb.shape[:2]
     a = np.clip(alpha.astype(np.float32), 0, 1)
+    try:
+        # AI 알파의 배경 잡티(0.3~0.5)·옷 안쪽 반투명을 정리: 안 그러면 배경 일부가 안 흐려지고, 흰 옷·팔이 반쯤 흐려져 구멍처럼 보임
+        from head import clean_matte
+        a = clean_matte(a)
+    except Exception:
+        pass
     if a.mean() < 0.01 or a.mean() > 0.97:
         return rgb                                   # 인물이 없거나 화면을 꽉 채움
     s = max(h, w)

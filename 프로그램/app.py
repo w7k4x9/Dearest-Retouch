@@ -64,6 +64,17 @@ class Api:
                 self._gpu_notice = '지난번에 그래픽카드로 작업하다 프로그램이 꺼져서, 그래픽카드 대신 CPU 로 바꿨어요. 조금 느리지만 안 꺼져요.'
             gpu.unmark()
         gpu.USE = bool(self._settings.get('use_gpu', True))
+        # 1.5.5: 프리셋이 얼굴·몸·배경 설정까지 기억하게 됨 → 지금 쓰던 프리셋에 지금 얼굴·몸 설정을 한 번 이어 붙임
+        if 'preset_fx' not in self._settings:
+            last = self._settings.get('last') or {}
+            pn, lfx = last.get('preset'), last.get('fx') or {}
+            pf = {}
+            if pn and pn in self._settings.get('user_presets', {}) and lfx:
+                keys = ('nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt',
+                        'bg', 'bg_blur', 'bg_desat', 'faceshape', 'face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid', 'neck', 'neck_amt')
+                pf[pn] = {k: lfx[k] for k in keys if k in lfx}
+            self._settings['preset_fx'] = pf
+            self._write()
         self._max = False
         self._crop_cache = {}
 
@@ -74,6 +85,7 @@ class Api:
             version=APP_VERSION,
             presets={k: core.clean_params(v) for k, v in core.PRESETS.items()},
             user_presets={k: core.clean_params(v) for k, v in s.get('user_presets', {}).items()},
+            preset_fx=s.get('preset_fx', {}),
             last=s.get('last', {}),
             colors=s.get('colors', DEFAULT_COLORS),
             use_gpu=bool(s.get('use_gpu', True)),
@@ -104,16 +116,20 @@ class Api:
         except Exception:
             pass
 
-    def save_preset(self, name, params):
+    def save_preset(self, name, params, fx=None):
+        """색감 + (있으면) 얼굴·몸·배경 설정까지 한 세트로 저장 → 프리셋 하나 누르면 전부 들어감"""
         name = (name or '').strip()
         if not name:
             return False
         self._settings.setdefault('user_presets', {})[name] = core.clean_params(params)
+        if isinstance(fx, dict):
+            self._settings.setdefault('preset_fx', {})[name] = fx
         self._write()
         return True
 
     def delete_preset(self, name):
         self._settings.get('user_presets', {}).pop(name, None)
+        self._settings.get('preset_fx', {}).pop(name, None)
         self._write()
         return True
 
