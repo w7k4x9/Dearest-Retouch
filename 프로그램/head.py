@@ -934,19 +934,24 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
         inf = (1 - t) > 0.05
         mg = max(4.0, 0.3 * fh)
         ff = np.ones((h, w), np.float32)
+        ffy = np.ones((h, w), np.float32)
         lay_a = alpha
         for side, sl, dist_ in (('top', (slice(0, 2), slice(None)), yy), ('bottom', (slice(h - 2, h), slice(None)), h - 1 - yy),
                                 ('left', (slice(None), slice(0, 2)), xx), ('right', (slice(None), slice(w - 2, w)), w - 1 - xx)):
             if ((alpha[sl] > 0.5) & inf[sl]).sum() > 0.02 * fh:
-                if side == 'top' and crown > 0.001:
-                    # 정수리를 누를 땐 위 테두리를 붙잡지 않고, 화면에 잘려 있던 머리 끝을 부드럽게 풀어줌
-                    fade = np.clip(yy / max(3.0, 0.06 * fh), 0, 1)
-                    lay_a = lay_a * (fade * fade * (3 - 2 * fade))
+                if side == 'top':
+                    # 위가 잘린 그림: 위 끝은 세로로만 붙잡아요 (잘린 머리 끝이 내려와 비스듬한 일자로 각져 보이지 않게).
+                    # 가로는 머리와 같이 좁아져서 위로 갈수록 넓어지는 '콘헤드'가 안 생겨요. 원본의 둥근 실루엣이 그대로 줄어든 모양.
+                    # 붙잡는 구간은 밀린 거리보다 넉넉히 (좁으면 머리가 접혀 겹쳐 보임)
+                    dmax = float(np.percentile(np.maximum(yy - py, 0)[: max(2, h // 2)], 99.5))
+                    mgt = max(mg, 2.2 * dmax)
+                    fs = np.clip(dist_ / mgt, 0, 1)
+                    ffy = np.minimum(ffy, fs * fs * (3 - 2 * fs))
                     continue
                 fs = np.clip(dist_ / mg, 0, 1)
                 ff = np.minimum(ff, fs * fs * (3 - 2 * fs))
         px = xx + (px - xx) * ff
-        py = yy + (py - yy) * ff
+        py = yy + (py - yy) * ff * ffy
         # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
         wm = (1 - t).astype(np.float32)
         # 인물에 붙은 문틀·소품은 '안 움직이게'
