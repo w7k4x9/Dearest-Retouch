@@ -499,7 +499,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           </div>
           <div class="opt" style="margin-top:6px"><span>목 굵게</span><input type="checkbox" class="sw" id="neckOn" onchange="onFx()"></div>
           <div id="neckOpts">
-            <div class="fx sl" data-f="neck_amt"><div class="lb"><span>굵기</span><span class="v"></span></div><input type="range" min="0.05" max="0.35" step="0.01"></div>
+            <div class="fx sl" data-f="neck_amt"><div class="lb"><span>굵기</span><span class="v"></span></div><input type="range" min="0.05" max="0.25" step="0.01"></div>
             <div class="note adv">턱 바로 아래부터 쇄골 위까지, 목 옆선만 바깥으로 넓혀요. 목 앞에 손이 있으면 손은 그대로예요.</div>
           </div>
           <div class="opt" style="margin-top:6px"><span>얼굴형 다듬기</span><input type="checkbox" class="sw" id="faceOn" onchange="onFx()"></div>
@@ -819,7 +819,7 @@ function buildFx(){
     row.addEventListener('dblclick', () => { S.fx[k] = FXDEF[k]; syncFx(); requestPreview(); saveLast(); }); });
   syncFx();
 }
-const FXMAX = {head_amt:0.15, neck_amt:0.35, widen_amt:0.15, head_top:0.45};
+const FXMAX = {head_amt:0.15, neck_amt:0.25, widen_amt:0.15, head_top:0.45};
 function syncFx(){
   for (const [k, m] of Object.entries(FXMAX)) if (+S.fx[k] > m) S.fx[k] = m;
   $('#nose').checked = S.fx.nose; $('#showMask').checked = S.fx.show_mask;
@@ -1236,7 +1236,7 @@ $$('#inspSeg button').forEach(b => b.onclick = () => setInsp(b.dataset.p));
 $$('#allTabs button').forEach(b => b.onclick = () => { $$('#allTabs button').forEach(x => x.classList.toggle('on', x === b)); $('#inspBody').dataset.g = b.dataset.g; $('#inspBody').scrollTop = 0; });
 // ── 이 장만 ± 슬라이더: 모든 장 값에 더하기/빼기
 const DSW = {head_amt:'head', head_top:'head', neck_amt:'neck', widen_amt:'widen', face_w:'faceshape', face_jaw:'faceshape', face_eye:'faceshape', face_mid:'faceshape'};
-const DLIM = {head_amt:[0,0.15], head_top:[0,0.45], neck_amt:[0,0.35], widen_amt:[0,0.15], face_w:[-0.15,0.1], face_jaw:[-0.15,0.2], face_eye:[-0.15,0.25], face_mid:[-0.2,0.15]};
+const DLIM = {head_amt:[0,0.15], head_top:[0,0.45], neck_amt:[0,0.25], widen_amt:[0,0.15], face_w:[-0.15,0.1], face_jaw:[-0.15,0.2], face_eye:[-0.15,0.25], face_mid:[-0.2,0.15]};
 const DNAME = {head_amt:'머리 작게', head_top:'정수리 낮추기', neck_amt:'목 굵게', widen_amt:'어깨 넓히기', face_w:'얼굴 너비', face_jaw:'턱 너비', face_eye:'눈 크기', face_mid:'중안부'};
 function dfmt(k, v){ const n = Math.round(v * 100); return (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n) + '%'; }
 function dbase(k){ return S.fx[DSW[k]] ? (+S.fx[k] || 0) : 0; }

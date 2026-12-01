@@ -817,7 +817,7 @@ FACE_OVAL_IDX = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397,
 
 
 ANCHOR_V = 0.3
-MAX_HEAD, MAX_NECK, MAX_WIDEN = 0.15, 0.35, 0.15   # 슬라이더 안전 범위 (예전 프리셋 값도 여기서 잘림)
+MAX_HEAD, MAX_NECK, MAX_WIDEN = 0.15, 0.25, 0.15   # 슬라이더 안전 범위 (예전 프리셋 값도 여기서 잘림)
 
 
 def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
@@ -1143,7 +1143,7 @@ def neck(rgb, L, amount, alpha=None):
     rf = max(1.6 * dmax, 0.04 * fh)
     gon = (L[172][:2] + L[397][:2]).astype(np.float32) / 2
     vg = (xx - gon[0]) * up[0] + (yy - gon[1]) * up[1]
-    wtop = _ss(dist / rf) * _ss((-vg + 0.05 * fh) / (0.3 * fh))      # 턱 옆에서 천천히 시작 (빨리 시작하면 거기 걸친 머리카락이 꺾임)
+    wtop = _ss(dist / rf) * _ss((-vg + 0.05 * fh) / (0.12 * fh))     # 턱선 바로 밑에서 곧장 (목 옆선이 곧게)
     # 아래쪽 경계: 목 옆선이 곧게 내려가다 어깨(승모근)로 벌어지기 시작하는 곳부터 서서히 풀어줌.
     # 곧은 목 옆선 위에서 풀면 거기서 다시 꺾이니까, 실루엣이 벌어지는 곳을 찾아서 거기서 풀기.
     yb = None
@@ -1163,9 +1163,12 @@ def neck(rgb, L, amount, alpha=None):
         if (ts2[b2] - ts2[a2]) / 2 > max(1.7 * hw, hw + 0.25 * fh):
             yb = dv; break
     yb = 0.7 if yb is None else yb
-    wbot = 1 - _ss((-v - yb * fh) / (0.4 * fh))
+    wbot = 1 - _ss((-v - yb * fh) / (0.7 * fh))                   # 어깨(승모근) 쪽으로 길게 풀어줌
     wv = wtop * wbot * (-v > -0.5 * fh)
-    wu = 1 - _ss((np.abs(u) - 1.15 * hw) / (1.1 * hw))                                     # 목 옆까지만
+    # 가로 모양: 목 안은 고르게 늘이고(가운데 0 → 옆선 D), 옆선 바깥은 같은 만큼 평행 이동한 뒤 서서히 0.
+    # 예전엔 '배율'로 늘여서 옆선 바깥이 가장 많이 밀리고 위아래로 줄어들어 목이 풍선처럼 부풀어 보였어요.
+    au = np.abs(u)
+    wu = np.where(au < hw, au / max(hw, 1.0), 1 - _ss((au - 1.25 * hw) / (0.9 * hw))).astype(np.float32)
     # 턱 괸 손처럼 목 앞에 손이 있으면 손은 그대로 (자세 인식으로 손 위치)
     try:
         import shoulder
@@ -1178,14 +1181,42 @@ def neck(rgb, L, amount, alpha=None):
     # 머리카락은 목 굵게에서 안 움직여요 (목 옆을 덮은 머리카락이 구불구불 휘던 문제)
     # 그리고 목 옆선이 머리카락에 거의 다 가려 있으면 = 목을 제대로 못 찾은 것 → 이 장은 목 굵게를 건너뛰어요
     if NECK_HOLD:
-        hold = hair_hold(rgb, alpha, L)
-        if hold is not None:
-            wu = wu * (1 - hold)          # 목 옆에 걸친 머리카락은 제자리
-    sc = 1 + amt * wv * wu
-    su = u / sc
-    px = (xx + (su - u) * rt[0]).astype(np.float32)
-    py = (yy + (su - u) * rt[1]).astype(np.float32)
-    wm = np.clip((sc - 1) / max(amount, 1e-3), 0, 1).astype(np.float32)
+        # 목 옆에 걸친 머리카락·옷깃(= 캐릭터인데 피부색이 아닌 덩어리)은 제자리에 두고, 목만 그 뒤로 넓어져요.
+        # 목 외곽선 같은 가는 선은 덩어리가 아니라서 목과 같이 움직여요.
+        k_ = max(3, int(0.03 * fh)) | 1
+        nons0 = ((alpha > 0.3) & (sk == 0)).astype(np.uint8)
+        nons = cv2.morphologyEx(nons0, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_, k_)))
+        nons[fm > 0] = 0
+        # 머리에서 내려온 덩어리(턱 모서리 높이보다 위까지 닿는 것)만 통째로 고정. 옷깃처럼 아래에서 올라온 건 목과 같이 움직임
+        # (덩어리의 일부만 고정하면 옷깃이 찢어져 보여요)
+        n_, lab_ = cv2.connectedComponents(nons, connectivity=8)
+        top_ = (vg > 0.0) & (au < 2.0 * hw) & (lab_ > 0)
+        keep = np.unique(lab_[top_]); keep = keep[keep > 0]
+        hairy = np.isin(lab_, keep).astype(np.uint8)
+        # 고정한 머리 덩어리에 붙은 가는 가닥도 같이 고정 (안 그러면 가닥만 떨어져 배경에 떠 보임)
+        kd = max(3, int(0.2 * fh)) | 1
+        near = cv2.dilate(hairy, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kd, kd)))
+        n2, lab2 = cv2.connectedComponents(((near > 0) & (nons0 > 0)).astype(np.uint8) | hairy, connectivity=8)
+        k2 = np.unique(lab2[hairy > 0]); k2 = k2[k2 > 0]
+        hairy = (np.isin(lab2, k2) & ((nons0 > 0) | (hairy > 0))).astype(np.float32)
+        hold = np.clip(cv2.GaussianBlur(hairy, (0, 0), max(1.5, 0.012 * fh)) * (au > 0.6 * hw), 0, 1)
+        # 고정한 덩어리 '바깥쪽'도 안 움직여요 (안 그러면 덩어리 바깥 테두리 선이 배경 쪽으로 끌려 나와 가닥처럼 떠 보임)
+        pos = (u > 0) if rt[0] >= 0 else (u < 0)
+        hr = np.maximum.accumulate(hold * pos, axis=1)
+        hl = np.maximum.accumulate((hold * ~pos)[:, ::-1], axis=1)[:, ::-1]
+        hold = np.maximum(hr, hl)
+        wu = wu * (1 - hold)
+    D = amt * hw                                        # 옆선이 바깥으로 옮겨가는 거리 (목 폭이 amt 만큼 넓어짐)
+    disp = np.sign(u) * D * wv * wu                     # 결과 위치에서 원래 위치까지 (가로 방향)
+    # 결과 위치 x 에 올 원래 위치 s 찾기: s + d(s) = x 를 몇 번 되풀이해서 맞춤
+    s_ = u - disp
+    for _ in range(3):
+        dd = cv2.remap(disp.astype(np.float32), (xx + (s_ - u) * rt[0]).astype(np.float32), (yy + (s_ - u) * rt[1]).astype(np.float32),
+                       cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        s_ = u - dd
+    px = (xx + (s_ - u) * rt[0]).astype(np.float32)
+    py = (yy + (s_ - u) * rt[1]).astype(np.float32)
+    wm = np.clip(np.abs(s_ - u) / max(D * 0.05, 1.0), 0, 1).astype(np.float32)
     gate = _gate_from(alpha, person_only(alpha, L, fh), fh)
     if gate is not None:
         px = (xx + (px - xx) * gate).astype(np.float32)
