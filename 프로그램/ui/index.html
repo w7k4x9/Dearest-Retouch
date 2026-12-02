@@ -444,6 +444,14 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="sl" data-k="mix" style="margin-top:6px"><div class="lb"><span><b style="font-weight:600">보정 강도</b></span><span class="v"></span></div><input type="range" min="0" max="1.5" step="0.01"></div>
         </div>
       </section>
+      <section class="sec" id="secFilm" data-g="color">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>필름<span class="rt tiny secsum"></span></div>
+        <div class="sec-b">
+          <div class="sl" data-k="vignette"><div class="lb"><span>비네팅 (가장자리 어둡게)</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
+          <div class="sl" data-k="bloom"><div class="lb"><span>빛 번짐 (네온·전등)</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
+          <div class="sl" data-k="grain"><div class="lb"><span>필름 입자</span><span class="v"></span></div><input type="range" min="0" max="1" step="0.01"></div>
+        </div>
+      </section>
       <section class="sec" id="secColor" data-g="color">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>캐릭터 색</div>
         <div class="sec-b">
@@ -666,7 +674,7 @@ const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:
            view:'split', split:.5, fx:{erase:false, nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08, bg:false, bg_blur:0.5, bg_desat:0.25, neck:false, neck_amt:0.2, faceshape:false, face_w:0, face_jaw:0, face_gap:0, face_eye:0, face_mid:0},
            colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
            tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
-const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','보정 없음'];
+const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','중경삼림 느와르','보정 없음'];
 const QUICK = [['블루',270],['옐로',95],['핑크',345],['그린',150]];
 
 // Lab(L,a,b) -> css rgb (트랙 그라디언트 / 스와치용)
@@ -685,7 +693,8 @@ const FMT = {
   tint_amt:v=>v.toFixed(1), shadow_amt:v=>v.toFixed(1),
   sat:v=>Math.round(v*100)+'%', strong:v=>Math.round(v*100)+'%',
   bright:v=>(v>0?'+':'')+Math.round(v*100), contrast:v=>Math.round(v*100)+'%',
-  matte:v=>(v*100).toFixed(1), hi_roll:v=>(v*100).toFixed(1), mix:v=>Math.round(v*100)+'%'
+  matte:v=>(v*100).toFixed(1), hi_roll:v=>(v*100).toFixed(1), mix:v=>Math.round(v*100)+'%',
+  vignette:v=>Math.round(v*100)+'%', bloom:v=>Math.round(v*100)+'%', grain:v=>Math.round(v*100)+'%'
 };
 
 // ------------------------------------------------------------ 시작
@@ -725,7 +734,7 @@ function presetParams(n){ return Object.assign({}, S.presets[n] || S.user[n] || 
 const FOLDER_FX = ['erase','nose','nose_amt','nose_sens','head','head_amt','head_top','head_fill','widen','widen_amt','bg','bg_blur','bg_desat','faceshape','face_w','face_jaw','face_gap','face_eye','face_mid','neck','neck_amt'];
 function snapshot(){ const fx = {}; FOLDER_FX.forEach(k => fx[k] = S.fx[k]); return {preset:S.preset, params:Object.assign({}, S.params), fx}; }
 function applySnap(sn){ if (!sn) return; S.preset = sn.preset in S.presets || sn.preset in S.user ? sn.preset : S.preset;
-  S.params = Object.assign({}, sn.params || presetParams(S.preset)); Object.assign(S.fx, sn.fx || {});
+  S.params = Object.assign({}, presetParams(S.preset), sn.params || {}); Object.assign(S.fx, sn.fx || {});
   buildPresets(); syncSliders(); syncFx(); requestPreview(); }
 function selSource(){ return S.sources.find(s => s.id === S.selSrc); }
 function selectCfg(){
@@ -792,7 +801,7 @@ function syncSliders(skip){
   });
   $$('#tintDots .dot').forEach(d => d.classList.toggle('on', Math.abs(+d.dataset.h - S.params.tint_hue) < 1));
   // 접힌 칸 제목 옆에 '수정됨' 표시 (프리셋과 다르면)
-  [['#secTint',['tint_hue','tint_amt','shadow_hue','shadow_amt']],['#secSat',['sat','strong']],['#secTone',['bright','contrast','matte','hi_roll','mix']]].forEach(([id, ks]) => {
+  [['#secTint',['tint_hue','tint_amt','shadow_hue','shadow_amt']],['#secSat',['sat','strong']],['#secTone',['bright','contrast','matte','hi_roll','mix']],['#secFilm',['vignette','bloom','grain']]].forEach(([id, ks]) => {
     const el = $(id + ' .secsum'); if (el) el.textContent = ks.some(k => Math.abs(S.params[k] - base[k]) > 1e-6) ? '수정됨' : ''; });
   updMod();
 }

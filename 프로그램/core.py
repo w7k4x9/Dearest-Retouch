@@ -39,14 +39,19 @@ SKIP_DIRS = {'이전'}
 # tint: 중간~밝은 톤에 얹는 색 (Lab 색상각, 세기)  /  shadow: 그림자에만 얹는 색
 # sat: 전체 채도, strong: 튀는 색(채도 높은 부분) 남기는 정도, knee: 어디부터 '튀는 색'으로 볼지
 # contrast / matte(블랙 띄우기) / hi_roll(하이라이트 눌러주기) / bright / mix(전체 보정 강도)
-BASE = dict(sat=0.90, strong=0.50, knee=12.0, contrast=0.97, matte=0.025, hi_roll=0.02, bright=0.0, mix=1.0)
+# grain(필름 입자) / bloom(밝은 곳 번짐, 붉은 기) / vignette(가장자리 어둡게): 0 이면 꺼짐. 기존 프리셋은 모두 0 이라 결과가 그대로예요.
+FILM0 = dict(grain=0.0, bloom=0.0, vignette=0.0)
+BASE = dict(sat=0.90, strong=0.50, knee=12.0, contrast=0.97, matte=0.025, hi_roll=0.02, bright=0.0, mix=1.0, **FILM0)
 PRESETS = {
     '블루 뉴트럴': dict(BASE, tint_hue=270.0, tint_amt=6.0,
                     shadow_hue=math.degrees(math.atan2(-5.0, -1.25)) % 360, shadow_amt=math.hypot(5.0, 1.25)),
     '옐로 뉴트럴': dict(BASE, tint_hue=95.0, tint_amt=5.0, shadow_hue=60.0, shadow_amt=1.5, hi_roll=0.025),
     '핑크 뉴트럴': dict(BASE, tint_hue=345.0, tint_amt=5.0, shadow_hue=310.0, shadow_amt=3.0),
     '보정 없음': dict(sat=1.0, strong=1.0, knee=12.0, contrast=1.0, matte=0.0, hi_roll=0.0, bright=0.0, mix=1.0,
-                   tint_hue=270.0, tint_amt=0.0, shadow_hue=270.0, shadow_amt=0.0),
+                   tint_hue=270.0, tint_amt=0.0, shadow_hue=270.0, shadow_amt=0.0, **FILM0),
+    # 중경삼림(왕가위·크리스토퍼 도일)풍: 형광등 같은 황록빛 중간톤, 청록 그림자, 눌린 검정, 네온은 살리고, 붉게 번지는 빛, 거친 입자
+    '중경삼림 느와르': dict(sat=0.88, strong=1.0, knee=10.0, contrast=1.12, matte=0.0, hi_roll=0.1, bright=-0.5, mix=1.0,
+                      tint_hue=145.0, tint_amt=11.0, shadow_hue=195.0, shadow_amt=10.0, grain=0.55, bloom=0.5, vignette=0.6),
 }
 PARAM_KEYS = list(PRESETS['블루 뉴트럴'].keys())
 
@@ -91,9 +96,41 @@ def grade(rgb, p):
     b2 = b2 + p['shadow_amt'] * math.sin(ts) * sh
     out = cv2.cvtColor(np.dstack([Ln * 100, a2, b2]).astype(np.float32), cv2.COLOR_Lab2RGB)
     out = np.clip(out, 0, 1)
+    if p.get('bloom', 0) > 1e-6 or p.get('vignette', 0) > 1e-6 or p.get('grain', 0) > 1e-6:
+        out = _film(out, p.get('grain', 0.0), p.get('bloom', 0.0), p.get('vignette', 0.0))
     if abs(p['mix'] - 1.0) > 1e-6:
         out = np.clip(rgb + (out - rgb) * p['mix'], 0, 1)
     return out
+
+
+def _film(rgb, grain, bloom, vignette):
+    """필름 느낌. 크기는 그림 너비에 비례해서 미리보기(작은 그림)와 저장(큰 그림)이 같은 느낌으로 보여요."""
+    h, w = rgb.shape[:2]
+    out = rgb
+    if bloom > 1e-6:
+        # 밝은 곳(네온·전등)만 골라 크게 번지게, 필름 할레이션처럼 붉은 주황빛으로 (스크린 합성이라 하얗게 날아가지 않음)
+        Y = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+        hi = np.clip((Y - 0.8) / 0.2, 0, 1) ** 2
+        src = rgb * hi[..., None]
+        sw = max(2.0, 0.012 * w)
+        g = cv2.GaussianBlur(src, (0, 0), sw) * 0.6 + cv2.GaussianBlur(src, (0, 0), sw * 3.5) * 0.4
+        g = g * np.array([1.0, 0.62, 0.42], np.float32) * (1.6 * bloom)
+        out = 1 - (1 - out) * (1 - np.clip(g, 0, 1))
+    if vignette > 1e-6:
+        yy, xx = np.ogrid[0:h, 0:w]
+        r2 = ((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2
+        v = 1 - vignette * 0.55 * np.clip((r2 - 0.25) / 1.75, 0, 1) ** 1.2
+        out = out * v[..., None].astype(np.float32)
+    if grain > 1e-6:
+        # 늘 같은 입자(그림마다 같은 씨앗) → 미리보기와 저장이 똑같아요. 입자 크기는 1600px 너비 기준 약 1.3px
+        s = max(1.0, 1.3 * w / 1600.0)
+        gh, gw = max(2, int(h / s)), max(2, int(w / s))
+        n = np.random.default_rng(7).standard_normal((gh, gw)).astype(np.float32)
+        n = cv2.resize(n, (w, h), interpolation=cv2.INTER_CUBIC)
+        Y = out @ np.array([0.299, 0.587, 0.114], np.float32)
+        amp = grain * 0.075 * (0.35 + 1.3 * Y * (1 - Y))      # 중간톤에 가장 많이, 아주 검은/흰 곳은 적게
+        out = out + (n * amp)[..., None]
+    return np.clip(out, 0, 1).astype(np.float32)
 
 
 def grade_pil(im, p):
