@@ -44,6 +44,32 @@ def make_plate(rgb, alpha, fast=False):
     return plate.astype(np.float32), hole
 
 
+def remove_person(rgb, alpha):
+    """인물 제거: 인물(머리카락 옅은 끝까지)을 넉넉하게 지우고 그 자리를 배경으로 채운 그림.
+    그림 전체를 정사각형으로 맞춰(비율 그대로, 빈 곳은 거울로 채움) LaMa 에 한 번에 넣어요.
+    예전 배경판처럼 직사각형을 512 정사각형으로 눌러 넣으면 배경이 찌그러진 채로 채워져 흐리고 줄무늬가 생겼어요.
+    인물이 화면을 거의 다 덮으면(배경 재료가 없음) None."""
+    h, w = alpha.shape[:2]
+    m = clean_matte(alpha)
+    r = max(4, int(round(0.012 * max(h, w))))
+    base = ((alpha > 0.03) | (m > 0.02)).astype(np.uint8)
+    hole = cv2.dilate(base, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
+    if hole.mean() > 0.92 or not hole.any():
+        return None
+    S = max(h, w)
+    pad = ((0, S - h), (0, S - w))
+    im = np.pad(rgb.astype(np.float32), pad + ((0, 0),), mode='reflect')
+    hm = np.pad(hole.astype(np.float32), pad, mode='reflect')
+    i5 = cv2.resize(im, (512, 512), interpolation=cv2.INTER_AREA)
+    m5 = (cv2.resize(hm, (512, 512), interpolation=cv2.INTER_LINEAR) > 0.01).astype(np.float32)
+    out = _run(LAMA_MODEL, {'image': np.ascontiguousarray(i5.transpose(2, 0, 1)[None].astype(np.float32)),
+                            'mask': np.ascontiguousarray(m5[None, None])})[0][0].transpose(1, 2, 0)
+    if out.max() > 2: out = out / 255.0
+    out = cv2.resize(np.clip(out, 0, 1).astype(np.float32), (S, S), interpolation=cv2.INTER_CUBIC)[:h, :w]
+    soft = np.maximum(cv2.GaussianBlur(hole.astype(np.float32), (0, 0), 1.5), hole)[..., None]
+    return np.clip(rgb * (1 - soft) + out * soft, 0, 1).astype(np.float32)
+
+
 def _plate_for(rgb):
     P = getattr(_mode, 'plate', None)
     if P is None or P.shape[:2] != rgb.shape[:2]:

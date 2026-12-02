@@ -412,6 +412,17 @@ class Engine:
                 prof = colors.get(who) if who else None
             nm = os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src))
             im0 = im
+            if opts.get('erase') and head_available():
+                # 인물 제거: 인물을 지우고 빈자리를 배경으로 채움 (다른 얼굴·몸 보정은 하지 않음, 색감은 그대로 적용)
+                import head as _hd
+                rgbE = np.asarray(im.convert('RGB'), np.float32) / 255.0
+                outE = _hd.remove_person(rgbE, _hd.segment((rgbE * 255 + 0.5).astype(np.uint8)))
+                if outE is None:
+                    with lock: stats['review'].append(f'{nm} — 인물이 화면을 거의 다 덮어서 지울 수 없음 → 그대로 둠')
+                    return im, meta
+                res = Image.fromarray((outE * 255 + 0.5).astype(np.uint8))
+                if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
+                return res, meta
             off = bool(pi.get('off'))
             # 이 장만 ± (모든 장 값에 더하기/빼기)
             import touch as _tc

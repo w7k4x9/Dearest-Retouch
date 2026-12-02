@@ -16,7 +16,7 @@ _NOA = dict(hair=dict(on=True, color='#673b30', strength=1.0, mode='pick', src_h
 _SHEP = dict(hair=dict(on=False, color='#2b2b33', strength=1.0, mode='all', src_hue=None, src_tol=30.0),
              eyes=dict(on=True, color='#4884cf', strength=1.0))
 PREV_W = 1600     # 미리보기 그림 가로 크기 (원본이 더 크면 이 크기로 줄여서 계산)
-FOLDER_FX_KEYS = ('nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt', 'bg', 'bg_blur', 'bg_desat', 'faceshape', 'face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid', 'neck', 'neck_amt')
+FOLDER_FX_KEYS = ('erase', 'nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt', 'bg', 'bg_blur', 'bg_desat', 'faceshape', 'face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid', 'neck', 'neck_amt')
 DEFAULT_COLORS = {'노아': _NOA, '노이': _NOA, '셰퍼드': _SHEP, '하운드': _SHEP}
 
 
@@ -71,7 +71,7 @@ class Api:
             pn, lfx = last.get('preset'), last.get('fx') or {}
             pf = {}
             if pn and pn in self._settings.get('user_presets', {}) and lfx:
-                keys = ('nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt',
+                keys = ('erase', 'nose', 'nose_amt', 'nose_sens', 'head', 'head_amt', 'head_top', 'head_fill', 'widen', 'widen_amt',
                         'bg', 'bg_blur', 'bg_desat', 'faceshape', 'face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid', 'neck', 'neck_amt')
                 pf[pn] = {k: lfx[k] for k in keys if k in lfx}
             self._settings['preset_fx'] = pf
@@ -439,7 +439,7 @@ class Api:
                  'full' = 실제 결과와 같은 방식 (손을 멈추면 이어서 다시 그림)
         얼굴·몸·배경 결과는 설정이 같으면 기억해 둬서, 색감 슬라이더만 바꿀 땐 다시 계산하지 않아요."""
         import head as _hmod, cv2 as _cvr
-        if any((fx or {}).get(k) for k in ('nose', 'head', 'widen', 'neck', 'faceshape', 'bg')):
+        if any((fx or {}).get(k) for k in ('erase', 'nose', 'head', 'widen', 'neck', 'faceshape', 'bg')):
             self._pgen = getattr(self, '_pgen', 0) + 1     # 새 요청이 오면 진행 중이던 정밀 미리보기는 버림
         gen = getattr(self, '_pgen', 0)
         try:
@@ -456,9 +456,21 @@ class Api:
             fx = fx or {}
             geo_on = any(fx.get(k) for k in ('nose', 'head', 'widen', 'neck', 'faceshape', 'bg')) or bool(fx.get('colors'))
             fast = quality == 'fast' and geo_on
+            erase = bool(fx.get('erase')) and core.head_available()
+            if erase:
+                fast = False     # 인물 제거는 그림마다 한 번 만들어 기억해 두니 빠른 미리보기가 따로 필요 없음
             gkey = json.dumps({k: v for k, v in fx.items() if k != 'show_mask'}, sort_keys=True, ensure_ascii=False, default=str) + ('|fast' if fast else '|full')
             c_full = c
             hit = c.setdefault('geo', {}).get(gkey)
+            if hit is None and erase:
+                # 인물 제거: 인물을 지우고 빈자리를 배경으로 채운 그림 (다른 얼굴·몸 보정은 하지 않음)
+                if 'erased' not in c:
+                    if 'alpha' not in c:
+                        c['alpha'] = _hmod.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
+                    c['erased'] = _hmod.remove_person(c['rgb'], c['alpha'])
+                er = c['erased']
+                hit = (c['rgb'] if er is None else er, None, None, None, None, 'erase_full' if er is None else 'erased', None, None)
+                c.setdefault('geo', {})[gkey] = hit
             if hit is not None:
                 rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn = hit
             else:

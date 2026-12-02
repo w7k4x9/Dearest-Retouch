@@ -517,6 +517,8 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
             <div class="fx sl" data-f="bg_desat"><div class="lb"><span>배경 채도 빼기</span><span class="v"></span></div><input type="range" min="0" max="0.6" step="0.01"></div>
             <div class="note adv">인물(머리카락 끝까지)은 그대로 두고 배경만 흐리게 해서 뎁스를 줘요. 인물에서 멀수록 조금 더 흐려져요.</div>
           </div>
+          <div class="opt" style="margin-top:6px"><span>인물 제거 (배경만 남기기)</span><input type="checkbox" class="sw" id="eraseOn" onchange="onFx()"></div>
+          <div id="eraseOpts"><div class="note" id="eraseStatus"></div></div>
           <div style="margin-top:8px"><button class="linkbtn" style="padding:2px 0;color:var(--text2)" onclick="toggleAdv(this)">설명 보기</button></div>
         </div>
       </section>
@@ -661,7 +663,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = (fn, ...a) => window.pywebview.api[fn](...a);
 const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:[], selSrc:null, files:[], cur:null,
-           view:'split', split:.5, fx:{nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08, bg:false, bg_blur:0.5, bg_desat:0.25, neck:false, neck_amt:0.2, faceshape:false, face_w:0, face_jaw:0, face_gap:0, face_eye:0, face_mid:0},
+           view:'split', split:.5, fx:{erase:false, nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08, bg:false, bg_blur:0.5, bg_desat:0.25, neck:false, neck_amt:0.2, faceshape:false, face_w:0, face_jaw:0, face_gap:0, face_eye:0, face_mid:0},
            colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
            tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
 const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','보정 없음'];
@@ -720,7 +722,7 @@ async function onGpu(){
 }
 function presetParams(n){ return Object.assign({}, S.presets[n] || S.user[n] || S.presets['블루 뉴트럴']); }
 // ------------------------------------------------------------ 폴더마다 따로 설정
-const FOLDER_FX = ['nose','nose_amt','nose_sens','head','head_amt','head_top','head_fill','widen','widen_amt','bg','bg_blur','bg_desat','faceshape','face_w','face_jaw','face_gap','face_eye','face_mid','neck','neck_amt'];
+const FOLDER_FX = ['erase','nose','nose_amt','nose_sens','head','head_amt','head_top','head_fill','widen','widen_amt','bg','bg_blur','bg_desat','faceshape','face_w','face_jaw','face_gap','face_eye','face_mid','neck','neck_amt'];
 function snapshot(){ const fx = {}; FOLDER_FX.forEach(k => fx[k] = S.fx[k]); return {preset:S.preset, params:Object.assign({}, S.params), fx}; }
 function applySnap(sn){ if (!sn) return; S.preset = sn.preset in S.presets || sn.preset in S.user ? sn.preset : S.preset;
   S.params = Object.assign({}, sn.params || presetParams(S.preset)); Object.assign(S.fx, sn.fx || {});
@@ -757,7 +759,7 @@ function saveLast(){
   api('save_last', {preset:S.preset, params:S.params, opts:opts(), view:S.view, fx:S.fx, crop:S.crop}); syncMode(); }
 function opts(fx){ fx = fx || S.fx; return {upscale:$('#upscale').checked, skip_w:$('#skipBig').checked?2000:0, mode:S.mode,
                  out_dir:S.outDir, version:$('#version').value.trim()||'1.0.0', recursive:$('#recursive').checked, fast:true,
-                 nose:fx.nose, nose_amt:fx.nose_amt, nose_sens:fx.nose_sens, head:fx.head, head_amt:fx.head_amt, head_fill:fx.head_fill !== false, head_top:fx.head_top ?? 0.15,
+                 erase:!!fx.erase, nose:fx.nose, nose_amt:fx.nose_amt, nose_sens:fx.nose_sens, head:fx.head, head_amt:fx.head_amt, head_fill:fx.head_fill !== false, head_top:fx.head_top ?? 0.15,
                  widen:fx.widen, widen_amt:fx.widen_amt, bg:!!fx.bg, bg_blur:fx.bg_blur ?? 0.5, bg_desat:fx.bg_desat ?? 0.25, neck:!!fx.neck, neck_amt:fx.neck_amt ?? 0.2, faceshape:!!fx.faceshape, face_w:fx.face_w ?? 0, face_jaw:fx.face_jaw ?? 0, face_gap:fx.face_gap ?? 0, face_eye:fx.face_eye ?? 0, face_mid:fx.face_mid ?? 0, colors:S.colors}; }
 
 // ------------------------------------------------------------ 슬라이더
@@ -805,7 +807,7 @@ function updMod(){
 function faceSummary(){
   const f = S.fx, pc = v => Math.round(v * 100) + '%';
   const on = [f.nose ? '코' : null, f.head ? '머리 ' + pc(f.head_amt) : null, f.widen ? '어깨 ' + pc(f.widen_amt) : null,
-              f.neck ? '목 ' + pc(f.neck_amt) : null, f.faceshape ? '얼굴형' : null, f.bg ? '배경 흐림' : null].filter(Boolean);
+              f.neck ? '목 ' + pc(f.neck_amt) : null, f.faceshape ? '얼굴형' : null, f.bg ? '배경 흐림' : null, f.erase ? '인물 제거' : null].filter(Boolean);
   $('#faceSum').textContent = on.length ? on.join(' · ') : '꺼짐';
 }
 function toggleAdv(b){ const sec = b.closest('.sec'); sec.classList.toggle('showadv'); b.textContent = sec.classList.contains('showadv') ? '설명 숨기기' : '설명 보기'; }
@@ -827,6 +829,7 @@ function syncFx(){
   $('#headOpts').style.display = S.fx.head || !S.headOk ? '' : 'none';
   $('#widen').checked = S.fx.widen; $('#widenOpts').style.display = S.fx.widen ? '' : 'none';
   $('#bgOn').checked = !!S.fx.bg; $('#bgOpts').style.display = S.fx.bg ? '' : 'none';
+  $('#eraseOn').checked = !!S.fx.erase; $('#eraseOpts').style.display = S.fx.erase ? '' : 'none';
   $('#neckOn').checked = !!S.fx.neck; $('#neckOpts').style.display = S.fx.neck ? '' : 'none';
   $('#faceOn').checked = !!S.fx.faceshape; $('#faceOpts').style.display = S.fx.faceshape ? '' : 'none';
   $('#noseOpts').style.display = S.fx.nose || !S.noseOk ? '' : 'none';
@@ -839,13 +842,18 @@ function toggleDiff(){ S.fx.show_mask = !S.fx.show_mask;
   if (S.fx.show_mask && S.fx.widen && T.tool === 'view'){ T.autoSh = true; setTool('sh'); }
   else if (!S.fx.show_mask && T.autoSh){ T.autoSh = false; if (T.tool === 'sh') setTool('view'); }
   syncFx(); requestPreview(); saveLast(); }
-function onFx(){ setTimeout(renderOne); S.fx.neck = $('#neckOn').checked; S.fx.faceshape = $('#faceOn').checked; S.fx.bg = $('#bgOn').checked; S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
+function onFx(){ setTimeout(renderOne); S.fx.neck = $('#neckOn').checked; S.fx.faceshape = $('#faceOn').checked; S.fx.bg = $('#bgOn').checked; S.fx.erase = $('#eraseOn').checked; S.fx.widen = $('#widen').checked; S.fx.head = $('#head').checked; S.fx.head_fill = $('#headFill').checked; S.fx.nose = $('#nose').checked; syncFx(); requestPreview(); saveLast(); }
 function showNose(info){
   const el = $('#noseStatus'); if (!S.fx.nose || !S.noseOk) return;
   if (!info) { el.textContent = ''; return; }
   if (info === 'noface') el.innerHTML = '<span style="color:#d70015">이 이미지는 얼굴을 못 찾았어요.</span> 이런 장은 손대지 않고 그대로 둬요.';
   else if (info === 'none') el.textContent = '이 이미지: 지울 광택이 없어요.';
   else el.innerHTML = `이 이미지: 광택 <b style="color:var(--text)">${info.split(':')[1]}곳</b> 지움`;
+}
+function showErase(info){
+  if (!S.fx.erase) return;
+  $('#eraseStatus').innerHTML = info === 'erase_full' ? '<span style="color:#d70015">이 이미지는 인물이 화면을 거의 다 덮어서 지울 수 없어요.</span> 그대로 둬요.'
+    : '인물을 지우고 빈자리를 배경으로 채워요. 켜 두면 다른 얼굴·몸 보정은 쉬고, 색감은 그대로 들어가요.';
 }
 function showHead(info){
   if (!S.fx.head || !S.headOk) return;
@@ -983,7 +991,7 @@ function showPreview(r, path, seq){
   if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h];
     if (r.sh) T.sh = r.sh; T.shU = !!r.sh_unsure; if (T.tool === 'sh') renderTopt();
     if (seq === undefined || seq >= T.seq){ if (!T.drag) dropLive(); }
-    drawView(); showNose(r.nose); showHead(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
+    drawView(); showNose(r.nose); showHead(r.head); showErase(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
 }
 async function pump(){
   if (busy || !dirty || !S.cur) return;
@@ -1452,7 +1460,7 @@ function startRun(){
   const o = opts(gfx), total = $('#totalCount').textContent;
   const pinned = S.sources.filter(x => x.on && x.cfg);
   const anyColor = Object.values(S.colors).some(p => (p.hair && p.hair.on) || (p.eyes && p.eyes.on));
-  const what = [anyColor ? '캐릭터 색' : null, gfx.widen ? `어깨 ${Math.round(gfx.widen_amt*100)}% 넓히기` : null, gfx.nose ? '코 광택 지우기' : null, gfx.head ? `머리 ${Math.round(gfx.head_amt*100)}% 줄이기` : null, gfx.neck ? `목 +${Math.round(gfx.neck_amt*100)}%` : null, gfx.faceshape ? '얼굴형' : null, gfx.bg ? '배경 흐림' : null, o.upscale ? '2배 확대' : null, G.preset].filter(Boolean).join(' + ')
+  const what = [anyColor ? '캐릭터 색' : null, gfx.widen ? `어깨 ${Math.round(gfx.widen_amt*100)}% 넓히기` : null, gfx.nose ? '코 광택 지우기' : null, gfx.head ? `머리 ${Math.round(gfx.head_amt*100)}% 줄이기` : null, gfx.neck ? `목 +${Math.round(gfx.neck_amt*100)}%` : null, gfx.faceshape ? '얼굴형' : null, gfx.bg ? '배경 흐림' : null, gfx.erase ? '인물 제거' : null, o.upscale ? '2배 확대' : null, G.preset].filter(Boolean).join(' + ')
     + (pinned.length ? `<br><span style="color:var(--accent)">따로 설정한 폴더 ${pinned.length}개: ${pinned.map(x => esc(x.name) + '(' + esc(x.cfg.preset || '따로') + ')').join(', ')}</span> — 나머지는 위 설정` : '');
   const where = o.mode === 'inplace' ? `원본에 덮어쓰고, 원본은 각 폴더의 이전\\${o.version}에 보관해요.` :
     (o.out_dir ? `${o.out_dir} 안에 새로 저장해요.` : '각 폴더 옆 “_보정” 폴더에 새로 저장해요.');
