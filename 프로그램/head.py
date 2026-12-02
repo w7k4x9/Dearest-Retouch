@@ -916,6 +916,10 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     t = t * t * (3 - 2 * t)
     g = (1.0 / k) * (1 - t) + 1.0 * t                      # 결과 위치 → 원래 위치 배율
     su, sv = du * g, dv * g
+    # 위 끝이 화면에 잘린 그림은 정수리 누르기를 하지 않아요 (1.5.4·1.6.1 과 같음).
+    # 잘린 머리를 아래로 누르면 위 끝은 화면에 붙어 있어야 하니 머리 옆 윤곽이 비스듬한 직선으로 꺾여요(1.3.1·1.8.7·1.8.8).
+    if crown > 0.001 and alpha is not None and (((alpha[0:2] > 0.5) & ((1 - t[0:2]) > 0.05)).sum() > 0.02 * fh):
+        crown = 0.0
     if crown > 0.001:
         # 정수리 누르기: 이마선 위 머리카락(뜬 머리)을 아래로 더 눌러요. 머리숱이 높이 솟을수록 더 많이.
         tall = float(np.clip((v1 - fh) / (0.35 * fh), 0.5, 1.6))
@@ -944,7 +948,8 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
                     # 가로는 머리와 같이 좁아져서 위로 갈수록 넓어지는 '콘헤드'가 안 생겨요. 원본의 둥근 실루엣이 그대로 줄어든 모양.
                     # 붙잡는 구간은 밀린 거리보다 넉넉히 (좁으면 머리가 접혀 겹쳐 보임)
                     dmax = float(np.percentile(np.maximum(yy - py, 0)[: max(2, h // 2)], 99.5))
-                    mgt = max(mg, 2.2 * dmax)
+                    # 늘어나는 양(dmax)을 이마선 위 머리카락 전체에 고르게 나눠요. 좁은 띠에 몰면 그 띠만 2배 가까이 늘어나 위 끝에서 꺾여요.
+                    mgt = max(mg, 2.2 * dmax, 0.9 * float(top[1]))
                     fs = np.clip(dist_ / mgt, 0, 1)
                     ffy = np.minimum(ffy, fs * fs * (3 - 2 * fs))
                     continue
