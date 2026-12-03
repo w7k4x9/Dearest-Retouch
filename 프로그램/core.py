@@ -52,6 +52,22 @@ PRESETS = {
     # 중경삼림(왕가위·크리스토퍼 도일)풍: 형광등 같은 황록빛 중간톤, 청록 그림자, 눌린 검정, 네온은 살리고, 붉게 번지는 빛, 거친 입자
     '중경삼림 느와르': dict(sat=0.88, strong=1.0, knee=10.0, contrast=1.12, matte=0.0, hi_roll=0.1, bright=-0.5, mix=1.0,
                       tint_hue=145.0, tint_amt=11.0, shadow_hue=195.0, shadow_amt=10.0, grain=0.55, bloom=0.5, vignette=0.6),
+    # ---- 작품별 (1.9.2) ----
+    # 털캠: 미국 캠퍼스 청춘물. 늦은 오후 햇살 같은 따뜻한 금빛, 살짝 띄운 검정(필름 사진), 은은한 햇빛 번짐과 고운 입자
+    '털캠 캠퍼스 필름': dict(sat=1.0, strong=0.85, knee=12.0, contrast=0.98, matte=0.05, hi_roll=0.03, bright=0.08, mix=1.0,
+                       tint_hue=75.0, tint_amt=6.5, shadow_hue=235.0, shadow_amt=3.5, grain=0.25, bloom=0.25, vignette=0.15),
+    # 주인님: 제국 황궁. 금장·붉은 벨벳·에메랄드를 살리는 깊고 진한 색, 촛불 같은 금빛 하이라이트, 초록 그림자, 액자처럼 어두운 가장자리
+    '주인님 황궁': dict(sat=1.02, strong=0.9, knee=12.0, contrast=1.08, matte=0.0, hi_roll=0.04, bright=-0.05, mix=1.0,
+                   tint_hue=80.0, tint_amt=5.0, shadow_hue=165.0, shadow_amt=5.0, grain=0.12, bloom=0.2, vignette=0.4),
+    # 고해: 1909년 겨울 제국, 비극. 눈빛처럼 차가운 은청·라벤더, 빠진 채도, 부드럽게 눌린 하이라이트, 오래된 사진 같은 입자
+    '고해 겨울 고백': dict(sat=0.82, strong=0.6, knee=12.0, contrast=1.0, matte=0.04, hi_roll=0.05, bright=0.08, mix=1.0,
+                     tint_hue=285.0, tint_amt=6.0, shadow_hue=262.0, shadow_amt=7.0, grain=0.22, bloom=0.0, vignette=0.25),
+    # 낙원: 화성 지하도시 SF 디스토피아. 하늘 화면 불빛 같은 차가운 청록 하이라이트, 해 질 녘 사막 같은 보랏빛 코발트 그림자, 화면 같은 매끈한 질감
+    '낙원 화성 지하도시': dict(sat=0.9, strong=0.8, knee=12.0, contrast=1.06, matte=0.02, hi_roll=0.04, bright=-0.03, mix=1.0,
+                        tint_hue=225.0, tint_amt=4.5, shadow_hue=285.0, shadow_amt=9.0, grain=0.12, bloom=0.0, vignette=0.3),
+    # 백야(숲·늪): 재벌가 집착 느와르. 비 오는 밤 같은 청록 그림자, 창백한 청회색 피부빛, 눌린 채도, 단단한 대비, 어두운 가장자리
+    '백야 화이트 나이트': dict(sat=0.8, strong=0.7, knee=12.0, contrast=1.08, matte=0.03, hi_roll=0.05, bright=-0.12, mix=1.0,
+                        tint_hue=235.0, tint_amt=5.0, shadow_hue=195.0, shadow_amt=8.0, grain=0.3, bloom=0.0, vignette=0.4),
 }
 PARAM_KEYS = list(PRESETS['블루 뉴트럴'].keys())
 
