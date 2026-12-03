@@ -62,18 +62,18 @@ PRESETS = {
 LAV = dict(PRESETS['보정 없음'], wash=0.20, wash_hue=300.0, soft=0.16, glow=0.30)
 PRESETS.update({
     '라벤더 소프트': dict(LAV),
-    # ---- 작품별: 모두 라벤더 소프트에서 조금씩만 바꾼 것 ----
-    # 털캠: 풋풋하고 말간. 흐림을 빼서 또렷하게, 보라를 덜고 맑은 파랑, 대각선 빛을 더 밝게, 색은 살짝 생기 있게
-    '털캠 말간 청춘': dict(LAV, wash=0.16, wash_hue=285.0, soft=0.0, glow=0.38, bright=0.06, contrast=1.04, sat=1.04),
-    # 주인님: 황궁 초상화. 장밋빛 도는 로열 퍼플, 붉은 벨벳·금장은 진하게, 대비 조금, 가장자리를 액자처럼 살짝 어둡게
-    '주인님 궁정 초상화': dict(LAV, wash=0.26, wash_hue=318.0, glow=0.25, contrast=1.06, sat=1.03, vignette=0.25),
-    # 고해: 1909년 겨울. 눈빛 같은 라벤더, 조금 더 흐릿하고 밝게, 채도는 빼고, 오래된 사진 같은 입자
-    '고해 겨울 고백': dict(LAV, wash=0.22, wash_hue=290.0, soft=0.22, glow=0.38, bright=0.04, sat=0.85, strong=0.7, grain=0.12),
-    # 낙원: 화성 지하도시 SF. 차가운 코발트·시안, 흐림은 덜고 대비를 올려 화면처럼 선명하게
-    '낙원 SF 코발트': dict(LAV, wash=0.28, wash_hue=262.0, soft=0.06, glow=0.25, contrast=1.1, bright=-0.03,
+    # ---- 라벤더 소프트에서 조금씩 바꾼 것들 ----
+    # 맑은 블루: 흐림 없이 또렷하게, 보라를 덜어낸 맑은 파랑, 대각선 빛 밝게, 색은 살짝 생기 있게
+    '맑은 블루': dict(LAV, wash=0.16, wash_hue=285.0, soft=0.0, glow=0.38, bright=0.06, contrast=1.04, sat=1.04),
+    # 로즈 퍼플 비네팅: 장밋빛 퍼플 덧칠, 빨강·금색은 진하게, 대비 조금, 가장자리를 액자처럼 살짝 어둡게
+    '로즈 퍼플 비네팅': dict(LAV, wash=0.26, wash_hue=318.0, glow=0.25, contrast=1.06, sat=1.03, vignette=0.25),
+    # 흐린 라벤더: 라벤더 덧칠, 조금 더 흐릿하고 밝게, 채도는 빼고 입자 조금
+    '흐린 라벤더': dict(LAV, wash=0.22, wash_hue=290.0, soft=0.22, glow=0.38, bright=0.04, sat=0.85, strong=0.7, grain=0.12),
+    # 코발트 하이콘: 차가운 코발트·시안, 흐림은 덜고 대비를 올려 선명하게
+    '코발트 하이콘': dict(LAV, wash=0.28, wash_hue=262.0, soft=0.06, glow=0.25, contrast=1.1, bright=-0.03,
                      tint_hue=240.0, tint_amt=3.0),
-    # 백야(숲·늪): 느와르. 채도를 빼고 대비를 조금, 검정은 살짝 띄워서 너무 까맣지 않게, 거친 입자와 어두운 가장자리
-    '백야 느와르': dict(LAV, wash=0.22, wash_hue=290.0, glow=0.22, sat=0.78, strong=0.7, contrast=1.06, bright=-0.06,
+    # 저채도 블루그레이: 채도를 빼고 대비 조금, 검정은 살짝 띄워서 너무 까맣지 않게, 거친 입자와 어두운 가장자리
+    '저채도 블루그레이': dict(LAV, wash=0.22, wash_hue=290.0, glow=0.22, sat=0.78, strong=0.7, contrast=1.06, bright=-0.06,
                    matte=0.02, grain=0.25, vignette=0.3),
 })
 PARAM_KEYS = list(PRESETS['블루 뉴트럴'].keys())

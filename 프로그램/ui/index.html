@@ -196,7 +196,7 @@ svg{display:block}
 .errbar.on{display:block}
 @keyframes sp{to{transform:rotate(360deg)}}
 .strip{height:96px;flex:none;border-top:1px solid var(--line);display:flex;gap:6px;padding:10px 12px;overflow-x:auto;overflow-y:hidden;background:var(--panel)}
-.strip::-webkit-scrollbar{height:8px}.strip::-webkit-scrollbar-thumb{background:var(--track);border-radius:4px;border:2px solid var(--panel)}
+.strip::-webkit-scrollbar{height:12px}.strip::-webkit-scrollbar-thumb{background:var(--track);border-radius:4px;border:2px solid var(--panel)}
 .th{flex:none;width:110px;height:75px;border-radius:6px;background:var(--seg);background-size:cover;background-position:center;position:relative;outline:2px solid transparent;outline-offset:1px}
 .th.sel{outline-color:var(--accent)}
 .th:hover:not(.sel){outline-color:var(--track)}
@@ -686,7 +686,7 @@ const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:
            view:'split', split:.5, fx:{erase:false, nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08, bg:false, bg_blur:0.5, bg_desat:0.25, neck:false, neck_amt:0.2, faceshape:false, face_w:0, face_jaw:0, face_gap:0, face_eye:0, face_mid:0},
            colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
            tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
-const BUILTIN_ORDER = ['라벤더 소프트','블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','중경삼림 느와르','털캠 말간 청춘','주인님 궁정 초상화','고해 겨울 고백','낙원 SF 코발트','백야 느와르','보정 없음'];
+const BUILTIN_ORDER = ['라벤더 소프트','블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','중경삼림 느와르','맑은 블루','로즈 퍼플 비네팅','흐린 라벤더','코발트 하이콘','저채도 블루그레이','보정 없음'];
 const QUICK = [['블루',270],['옐로',95],['핑크',345],['그린',150]];
 
 // Lab(L,a,b) -> css rgb (트랙 그라디언트 / 스와치용)
@@ -979,7 +979,7 @@ async function loadStrip(){
   $('#ttlName').textContent = src ? src.name : '보정 작업실';
   $('#ttlSub').textContent = src ? `${src.count.toLocaleString()}장 · ${src.path}` : '폴더를 추가해 주세요';
   $('#ttlSub').title = src ? src.path : '';
-  const strip = $('#strip'); strip.innerHTML = '';
+  const strip = $('#strip'); strip.innerHTML = ''; stripNav(strip);
   if (io) io.disconnect();
   io = new IntersectionObserver(ents => ents.forEach(async en => {
     if (!en.isIntersecting) return; const el = en.target; io.unobserve(el);
@@ -992,12 +992,31 @@ async function loadStrip(){
   markStrip();
   if (S.files.length) selectFile(0); else { S.cur = null; $('#view').innerHTML = ''; }
 }
+// 아래 사진 목록: 휠(위아래)로 옆으로 넘기기 + 마우스로 끌어서 넘기기. 끌고 난 뒤엔 클릭(사진 고르기)으로 치지 않음
+function stripNav(strip){
+  if (strip._nav) return; strip._nav = true;
+  strip.addEventListener('wheel', e => {
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!d) return; e.preventDefault();
+    strip.scrollLeft += d * (e.deltaMode === 1 ? 40 : 1.5);
+  }, {passive: false});
+  let down = null, moved = false;
+  strip.addEventListener('pointerdown', e => { if (e.button !== 0) return; down = {x: e.clientX, l: strip.scrollLeft}; moved = false; });
+  window.addEventListener('pointermove', e => {
+    if (!down) return; const dx = e.clientX - down.x;
+    if (!moved && Math.abs(dx) > 5){ moved = true; strip.style.cursor = 'grabbing'; }
+    if (moved) strip.scrollLeft = down.l - dx;
+  });
+  window.addEventListener('pointerup', () => { down = null; strip.style.cursor = ''; });
+  strip.addEventListener('click', e => { if (moved){ e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+  strip.addEventListener('dragstart', e => e.preventDefault());
+}
 function selectFile(i){
   if (i < 0 || i >= S.files.length) return;
   S.cur = Object.assign({i}, S.files[i]); S.before = null; VZ.reset(); T.sh = null;
   dropLive(true); T.per = {}; T.hist = [];
   $$('.th').forEach(t => t.classList.toggle('sel', +t.dataset.i === i));
-  const t = $(`.th[data-i="${i}"]`); if (t) t.scrollIntoView({block:'nearest', inline:'nearest'});
+  const t = $(`.th[data-i="${i}"]`); if (t) t.scrollIntoView({block:'nearest', inline:'center', behavior:'smooth'});
   if (S.tab === 'crop') loadCrop(); else { const me = S.cur; loadPer().then(() => { if (S.cur === me) requestPreview(true); }); refreshPresetThumbs(); }
 }
 
