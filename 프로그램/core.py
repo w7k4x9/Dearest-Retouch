@@ -54,8 +54,8 @@ PRESETS = {
     '핑크 뉴트럴': dict(BASE, tint_hue=345.0, tint_amt=5.0, shadow_hue=310.0, shadow_amt=3.0),
     '보정 없음': dict(sat=1.0, strong=1.0, knee=12.0, contrast=1.0, matte=0.0, hi_roll=0.0, bright=0.0, mix=1.0,
                    tint_hue=270.0, tint_amt=0.0, shadow_hue=270.0, shadow_amt=0.0, **FILM0),
-    # 중경삼림(왕가위·크리스토퍼 도일)풍: 형광등 같은 황록빛 중간톤, 청록 그림자, 눌린 검정, 네온은 살리고, 붉게 번지는 빛, 거친 입자
-    '중경삼림 느와르': dict(sat=0.88, strong=1.0, knee=10.0, contrast=1.12, matte=0.0, hi_roll=0.1, bright=-0.5, mix=1.0,
+    # 그린 네온 필름: 형광등 같은 황록빛 중간톤, 청록 그림자, 눌린 검정, 네온은 살리고, 붉게 번지는 빛, 거친 입자
+    '그린 네온 필름': dict(sat=0.88, strong=1.0, knee=10.0, contrast=1.12, matte=0.0, hi_roll=0.1, bright=-0.5, mix=1.0,
                       tint_hue=145.0, tint_amt=11.0, shadow_hue=195.0, shadow_amt=10.0, grain=0.55, bloom=0.5, vignette=0.6),
 }
 # ---- 라벤더 소프트: 소프트 라이트 #9486FF 20% / 흐림 겹치기 16% / 밝게 #BBB9D0 대각선 그라디언트(왼쪽 위 100→0%) 30% ----
