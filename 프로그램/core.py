@@ -40,9 +40,12 @@ SKIP_DIRS = {'이전'}
 # sat: 전체 채도, strong: 튀는 색(채도 높은 부분) 남기는 정도, knee: 어디부터 '튀는 색'으로 볼지
 # contrast / matte(블랙 띄우기) / hi_roll(하이라이트 눌러주기) / bright / mix(전체 보정 강도)
 # grain(필름 입자) / bloom(밝은 곳 번짐, 붉은 기) / vignette(가장자리 어둡게): 0 이면 꺼짐. 기존 프리셋은 모두 0 이라 결과가 그대로예요.
-# wash(소프트 라이트 단색, wash_hue 색) / soft(흐릿하게 겹치기) / glow(왼쪽 위에서 오른쪽 아래로 투명해지는 #BBB9D0 '밝게' 그라디언트):
-# 피그마에서 쓰던 원래 필터를 그대로 옮긴 것. 0 이면 꺼짐.
-FILM0 = dict(grain=0.0, bloom=0.0, vignette=0.0, wash=0.0, wash_hue=300.0, soft=0.0, glow=0.0)
+# 빛·색 레이어 (피그마 레이어를 겹친 것과 같은 계산):
+# wash(색 덧칠, 소프트 라이트) + wash_hue(덧칠 색, 300°=#9486FF) / soft(흐림 겹치기)
+# glow(대각선 빛, '밝게' 그라디언트 100→0%) + glow_hue·glow_chroma(빛 색, 295°·12.4=#BBB9D0) + glow_dir(빛이 오는 쪽, 45°=왼쪽 위)
+# 세기가 0 이면 꺼짐. 기존 프리셋은 모두 0 이라 결과가 그대로예요.
+FILM0 = dict(grain=0.0, bloom=0.0, vignette=0.0, wash=0.0, wash_hue=300.0, soft=0.0,
+             glow=0.0, glow_hue=295.0, glow_chroma=12.4, glow_dir=45.0)
 BASE = dict(sat=0.90, strong=0.50, knee=12.0, contrast=0.97, matte=0.025, hi_roll=0.02, bright=0.0, mix=1.0, **FILM0)
 PRESETS = {
     '블루 뉴트럴': dict(BASE, tint_hue=270.0, tint_amt=6.0,
@@ -55,22 +58,22 @@ PRESETS = {
     '중경삼림 느와르': dict(sat=0.88, strong=1.0, knee=10.0, contrast=1.12, matte=0.0, hi_roll=0.1, bright=-0.5, mix=1.0,
                       tint_hue=145.0, tint_amt=11.0, shadow_hue=195.0, shadow_amt=10.0, grain=0.55, bloom=0.5, vignette=0.6),
 }
-# ---- 원래 필터 (피그마): 소프트 라이트 #9486FF 20% / 흐리게 16% 흐릿함 4 / 밝게 #BBB9D0 대각선 그라디언트 100→0% 30% ----
-ORIG = dict(PRESETS['보정 없음'], wash=0.20, wash_hue=300.0, soft=0.16, glow=0.30)
+# ---- 라벤더 소프트: 소프트 라이트 #9486FF 20% / 흐림 겹치기 16% / 밝게 #BBB9D0 대각선 그라디언트(왼쪽 위 100→0%) 30% ----
+LAV = dict(PRESETS['보정 없음'], wash=0.20, wash_hue=300.0, soft=0.16, glow=0.30)
 PRESETS.update({
-    '원래 필터': dict(ORIG),
-    # ---- 작품별 (1.9.4): 모두 원래 필터에서 조금씩만 바꾼 것 ----
+    '라벤더 소프트': dict(LAV),
+    # ---- 작품별: 모두 라벤더 소프트에서 조금씩만 바꾼 것 ----
     # 털캠: 풋풋하고 말간. 흐림을 빼서 또렷하게, 보라를 덜고 맑은 파랑, 대각선 빛을 더 밝게, 색은 살짝 생기 있게
-    '털캠 말간 청춘': dict(ORIG, wash=0.16, wash_hue=285.0, soft=0.0, glow=0.38, bright=0.06, contrast=1.04, sat=1.04),
+    '털캠 말간 청춘': dict(LAV, wash=0.16, wash_hue=285.0, soft=0.0, glow=0.38, bright=0.06, contrast=1.04, sat=1.04),
     # 주인님: 황궁 초상화. 장밋빛 도는 로열 퍼플, 붉은 벨벳·금장은 진하게, 대비 조금, 가장자리를 액자처럼 살짝 어둡게
-    '주인님 궁정 초상화': dict(ORIG, wash=0.26, wash_hue=318.0, glow=0.25, contrast=1.06, sat=1.03, vignette=0.25),
+    '주인님 궁정 초상화': dict(LAV, wash=0.26, wash_hue=318.0, glow=0.25, contrast=1.06, sat=1.03, vignette=0.25),
     # 고해: 1909년 겨울. 눈빛 같은 라벤더, 조금 더 흐릿하고 밝게, 채도는 빼고, 오래된 사진 같은 입자
-    '고해 겨울 고백': dict(ORIG, wash=0.22, wash_hue=290.0, soft=0.22, glow=0.38, bright=0.04, sat=0.85, strong=0.7, grain=0.12),
+    '고해 겨울 고백': dict(LAV, wash=0.22, wash_hue=290.0, soft=0.22, glow=0.38, bright=0.04, sat=0.85, strong=0.7, grain=0.12),
     # 낙원: 화성 지하도시 SF. 차가운 코발트·시안, 흐림은 덜고 대비를 올려 화면처럼 선명하게
-    '낙원 SF 코발트': dict(ORIG, wash=0.28, wash_hue=262.0, soft=0.06, glow=0.25, contrast=1.1, bright=-0.03,
+    '낙원 SF 코발트': dict(LAV, wash=0.28, wash_hue=262.0, soft=0.06, glow=0.25, contrast=1.1, bright=-0.03,
                      tint_hue=240.0, tint_amt=3.0),
     # 백야(숲·늪): 느와르. 채도를 빼고 대비를 조금, 검정은 살짝 띄워서 너무 까맣지 않게, 거친 입자와 어두운 가장자리
-    '백야 느와르': dict(ORIG, wash=0.22, wash_hue=290.0, glow=0.22, sat=0.78, strong=0.7, contrast=1.06, bright=-0.06,
+    '백야 느와르': dict(LAV, wash=0.22, wash_hue=290.0, glow=0.22, sat=0.78, strong=0.7, contrast=1.06, bright=-0.06,
                    matte=0.02, grain=0.25, vignette=0.3),
 })
 PARAM_KEYS = list(PRESETS['블루 뉴트럴'].keys())
@@ -83,7 +86,7 @@ def clean_params(p):
 
 def is_identity(p):
     q = PRESETS['보정 없음']
-    return all(abs(p[k] - q[k]) < 1e-6 for k in PARAM_KEYS if k not in ('tint_hue', 'shadow_hue', 'knee', 'wash_hue'))
+    return all(abs(p[k] - q[k]) < 1e-6 for k in PARAM_KEYS if k not in ('tint_hue', 'shadow_hue', 'knee', 'wash_hue', 'glow_hue', 'glow_chroma', 'glow_dir'))
 
 
 # ------------------------------------------------------------------ 색감 보정
@@ -117,7 +120,8 @@ def grade(rgb, p):
     out = cv2.cvtColor(np.dstack([Ln * 100, a2, b2]).astype(np.float32), cv2.COLOR_Lab2RGB)
     out = np.clip(out, 0, 1)
     if p.get('wash', 0) > 1e-6 or p.get('soft', 0) > 1e-6 or p.get('glow', 0) > 1e-6:
-        out = _layers(out, p.get('wash', 0.0), p.get('wash_hue', WASH_HUE), p.get('soft', 0.0), p.get('glow', 0.0))
+        out = _layers(out, p.get('wash', 0.0), p.get('wash_hue', 300.0), p.get('soft', 0.0), p.get('glow', 0.0),
+                      p.get('glow_hue', 295.0), p.get('glow_chroma', 12.4), p.get('glow_dir', 45.0))
     if p.get('bloom', 0) > 1e-6 or p.get('vignette', 0) > 1e-6 or p.get('grain', 0) > 1e-6:
         out = _film(out, p.get('grain', 0.0), p.get('bloom', 0.0), p.get('vignette', 0.0))
     if abs(p['mix'] - 1.0) > 1e-6:
@@ -129,8 +133,8 @@ def _hex(h):
     return np.array([int(h[i:i + 2], 16) / 255.0 for i in (1, 3, 5)], np.float32)
 
 
-WASH_RGB = _hex('#9486FF')      # 원래 필터: 소프트 라이트 단색
-GLOW_RGB = _hex('#BBB9D0')      # 원래 필터: 밝게 그라디언트
+WASH_RGB = _hex('#9486FF')      # 색 덧칠 기본색
+GLOW_RGB = _hex('#BBB9D0')      # 대각선 빛 기본색
 _wl = cv2.cvtColor(WASH_RGB[None, None], cv2.COLOR_RGB2Lab)[0, 0]
 WASH_L, WASH_C = float(_wl[0]), float(math.hypot(_wl[1], _wl[2]))
 WASH_HUE = math.degrees(math.atan2(_wl[2], _wl[1])) % 360
@@ -145,8 +149,17 @@ def wash_color(hue):
     return np.clip(cv2.cvtColor(lab, cv2.COLOR_Lab2RGB)[0, 0], 0, 1)
 
 
-def _layers(rgb, wash, hue, soft, glow):
-    """피그마 원래 필터를 그대로: ① 흐릿하게(soft) ② 소프트 라이트 단색(wash) ③ 밝게 대각선 그라디언트(glow).
+def glow_color(hue, chroma):
+    """대각선 빛 색: #BBB9D0 과 같은 밝기에 색상각·진하기만 바꾼 색 (기본값이면 정확히 #BBB9D0)"""
+    if abs(hue - 295.0) < 0.5 and abs(chroma - 12.4) < 0.05:
+        return GLOW_RGB
+    t = math.radians(hue)
+    lab = np.array([[[75.87, chroma * math.cos(t), chroma * math.sin(t)]]], np.float32)
+    return np.clip(cv2.cvtColor(lab, cv2.COLOR_Lab2RGB)[0, 0], 0, 1)
+
+
+def _layers(rgb, wash, hue, soft, glow, ghue=295.0, gchroma=12.4, gdir=45.0):
+    """빛·색 레이어: ① 흐림 겹치기(soft) ② 색 덧칠·소프트 라이트(wash) ③ 밝게 대각선 그라디언트(glow).
     크기는 그림 너비 1216px 기준이라 미리보기와 저장이 같은 느낌이에요."""
     h, w = rgb.shape[:2]
     out = rgb
@@ -162,8 +175,12 @@ def _layers(rgb, wash, hue, soft, glow):
         out = b + (sl - b) * wash
     if glow > 1e-6:
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        a = 1.0 - np.clip((xx / max(w - 1, 1) + yy / max(h - 1, 1)) / 2.0, 0, 1)   # 왼쪽 위 100% → 오른쪽 아래 0%
-        lit = np.maximum(out, GLOW_RGB[None, None, :])
+        u, v = xx / max(w - 1, 1) - 0.5, yy / max(h - 1, 1) - 0.5
+        t = math.radians(gdir)          # 빛이 오는 쪽: 0°=왼쪽, 45°=왼쪽 위, 90°=위, 180°=오른쪽
+        dx, dy = math.cos(t), math.sin(t)
+        span = 0.5 * (abs(dx) + abs(dy)) + 1e-6
+        a = np.clip(0.5 - (u * dx + v * dy) / (2 * span), 0, 1)   # 빛 쪽 100% → 반대쪽 0%
+        lit = np.maximum(out, glow_color(ghue, gchroma)[None, None, :])
         out = out + (lit - out) * (a * glow)[..., None]
     return np.clip(out, 0, 1).astype(np.float32)
 
