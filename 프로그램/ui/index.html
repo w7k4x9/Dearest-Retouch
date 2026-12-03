@@ -444,6 +444,15 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
           <div class="sl" data-k="mix" style="margin-top:6px"><div class="lb"><span><b style="font-weight:600">보정 강도</b></span><span class="v"></span></div><input type="range" min="0" max="1.5" step="0.01"></div>
         </div>
       </section>
+      <section class="sec" id="secLayer" data-g="color">
+        <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>원래 필터 (피그마 레이어)<span class="rt tiny secsum"></span></div>
+        <div class="sec-b">
+          <div class="sl" data-k="wash"><div class="lb"><span>소프트 라이트 단색 (#9486FF 20%)</span><span class="v"></span></div><input type="range" min="0" max="0.6" step="0.01"></div>
+          <div class="sl" data-k="wash_hue"><div class="lb"><span>단색 색 (300° = #9486FF)</span><span class="v"></span></div><input type="range" class="hue" min="0" max="360" step="1"></div>
+          <div class="sl" data-k="soft"><div class="lb"><span>흐리게 (16%)</span><span class="v"></span></div><input type="range" min="0" max="0.5" step="0.01"></div>
+          <div class="sl" data-k="glow"><div class="lb"><span>밝게 대각선 그라디언트 (#BBB9D0 30%)</span><span class="v"></span></div><input type="range" min="0" max="0.8" step="0.01"></div>
+        </div>
+      </section>
       <section class="sec" id="secFilm" data-g="color">
         <div class="sec-h" onclick="toggleSec(this)"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>필름<span class="rt tiny secsum"></span></div>
         <div class="sec-b">
@@ -674,7 +683,7 @@ const S = {presets:{}, user:{}, preset:'블루 뉴트럴', params:null, sources:
            view:'split', split:.5, fx:{erase:false, nose:false, nose_amt:1, nose_sens:1, show_mask:false, head:false, head_amt:0.08, head_top:0.15, head_fill:true, widen:false, widen_amt:0.08, bg:false, bg_blur:0.5, bg_desat:0.25, neck:false, neck_amt:0.2, faceshape:false, face_w:0, face_jaw:0, face_gap:0, face_eye:0, face_mid:0},
            colors:{}, colorSel:null, who:null, picking:false, noseOk:true, headOk:true,
            tab:'fix', crop:{fw:1216, fh:658, mode:'native', frac:0.5, vpos:0.5}, cropOv:{}, cv:null, mode:'new', outDir:null, running:false, holdOrig:false};
-const BUILTIN_ORDER = ['블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','중경삼림 느와르','털캠 캠퍼스 필름','주인님 황궁','고해 겨울 고백','낙원 화성 지하도시','백야 블루 느와르','보정 없음'];
+const BUILTIN_ORDER = ['원래 필터','블루 뉴트럴','옐로 뉴트럴','핑크 뉴트럴','중경삼림 느와르','털캠 말간 청춘','주인님 궁정 초상화','고해 겨울 고백','낙원 SF 코발트','백야 느와르','보정 없음'];
 const QUICK = [['블루',270],['옐로',95],['핑크',345],['그린',150]];
 
 // Lab(L,a,b) -> css rgb (트랙 그라디언트 / 스와치용)
@@ -694,7 +703,8 @@ const FMT = {
   sat:v=>Math.round(v*100)+'%', strong:v=>Math.round(v*100)+'%',
   bright:v=>(v>0?'+':'')+Math.round(v*100), contrast:v=>Math.round(v*100)+'%',
   matte:v=>(v*100).toFixed(1), hi_roll:v=>(v*100).toFixed(1), mix:v=>Math.round(v*100)+'%',
-  vignette:v=>Math.round(v*100)+'%', bloom:v=>Math.round(v*100)+'%', grain:v=>Math.round(v*100)+'%'
+  vignette:v=>Math.round(v*100)+'%', bloom:v=>Math.round(v*100)+'%', grain:v=>Math.round(v*100)+'%',
+  wash:v=>Math.round(v*100)+'%', wash_hue:v=>Math.round(v)+'°', soft:v=>Math.round(v*100)+'%', glow:v=>Math.round(v*100)+'%'
 };
 
 // ------------------------------------------------------------ 시작
@@ -801,7 +811,7 @@ function syncSliders(skip){
   });
   $$('#tintDots .dot').forEach(d => d.classList.toggle('on', Math.abs(+d.dataset.h - S.params.tint_hue) < 1));
   // 접힌 칸 제목 옆에 '수정됨' 표시 (프리셋과 다르면)
-  [['#secTint',['tint_hue','tint_amt','shadow_hue','shadow_amt']],['#secSat',['sat','strong']],['#secTone',['bright','contrast','matte','hi_roll','mix']],['#secFilm',['vignette','bloom','grain']]].forEach(([id, ks]) => {
+  [['#secTint',['tint_hue','tint_amt','shadow_hue','shadow_amt']],['#secSat',['sat','strong']],['#secTone',['bright','contrast','matte','hi_roll','mix']],['#secFilm',['vignette','bloom','grain']],['#secLayer',['wash','wash_hue','soft','glow']]].forEach(([id, ks]) => {
     const el = $(id + ' .secsum'); if (el) el.textContent = ks.some(k => Math.abs(S.params[k] - base[k]) > 1e-6) ? '수정됨' : ''; });
   updMod();
 }

@@ -40,7 +40,9 @@ SKIP_DIRS = {'이전'}
 # sat: 전체 채도, strong: 튀는 색(채도 높은 부분) 남기는 정도, knee: 어디부터 '튀는 색'으로 볼지
 # contrast / matte(블랙 띄우기) / hi_roll(하이라이트 눌러주기) / bright / mix(전체 보정 강도)
 # grain(필름 입자) / bloom(밝은 곳 번짐, 붉은 기) / vignette(가장자리 어둡게): 0 이면 꺼짐. 기존 프리셋은 모두 0 이라 결과가 그대로예요.
-FILM0 = dict(grain=0.0, bloom=0.0, vignette=0.0)
+# wash(소프트 라이트 단색, wash_hue 색) / soft(흐릿하게 겹치기) / glow(왼쪽 위에서 오른쪽 아래로 투명해지는 #BBB9D0 '밝게' 그라디언트):
+# 피그마에서 쓰던 원래 필터를 그대로 옮긴 것. 0 이면 꺼짐.
+FILM0 = dict(grain=0.0, bloom=0.0, vignette=0.0, wash=0.0, wash_hue=300.0, soft=0.0, glow=0.0)
 BASE = dict(sat=0.90, strong=0.50, knee=12.0, contrast=0.97, matte=0.025, hi_roll=0.02, bright=0.0, mix=1.0, **FILM0)
 PRESETS = {
     '블루 뉴트럴': dict(BASE, tint_hue=270.0, tint_amt=6.0,
@@ -52,23 +54,25 @@ PRESETS = {
     # 중경삼림(왕가위·크리스토퍼 도일)풍: 형광등 같은 황록빛 중간톤, 청록 그림자, 눌린 검정, 네온은 살리고, 붉게 번지는 빛, 거친 입자
     '중경삼림 느와르': dict(sat=0.88, strong=1.0, knee=10.0, contrast=1.12, matte=0.0, hi_roll=0.1, bright=-0.5, mix=1.0,
                       tint_hue=145.0, tint_amt=11.0, shadow_hue=195.0, shadow_amt=10.0, grain=0.55, bloom=0.5, vignette=0.6),
-    # ---- 작품별 (1.9.3: 모두 블루 뉴트럴 기준, 주황 빛 번짐 없음) ----
-    # 털캠: 미국 캠퍼스 청춘물. 블루 기준에 밝고 맑게, 살짝 띄운 검정(필름 사진), 고운 입자
-    '털캠 캠퍼스 필름': dict(sat=0.96, strong=0.75, knee=12.0, contrast=0.98, matte=0.04, hi_roll=0.02, bright=0.1, mix=1.0,
-                       tint_hue=268.0, tint_amt=5.5, shadow_hue=250.0, shadow_amt=4.5, grain=0.15, bloom=0.0, vignette=0.1),
-    # 주인님: 제국 황궁. 블루 기준에 깊은 남색 그림자, 붉은 벨벳·금장은 남기고 단단한 대비, 액자처럼 어두운 가장자리
-    '주인님 황궁': dict(sat=0.95, strong=0.85, knee=12.0, contrast=1.08, matte=0.0, hi_roll=0.04, bright=-0.05, mix=1.0,
-                   tint_hue=272.0, tint_amt=6.0, shadow_hue=258.0, shadow_amt=7.0, grain=0.08, bloom=0.0, vignette=0.35),
-    # 고해: 1909년 겨울 제국, 비극. 눈빛 같은 은청·라벤더, 빠진 채도, 부드럽게 눌린 하이라이트, 오래된 사진 같은 입자
-    '고해 겨울 고백': dict(sat=0.82, strong=0.6, knee=12.0, contrast=1.0, matte=0.04, hi_roll=0.05, bright=0.08, mix=1.0,
-                     tint_hue=282.0, tint_amt=6.5, shadow_hue=262.0, shadow_amt=7.0, grain=0.22, bloom=0.0, vignette=0.25),
-    # 낙원: 화성 지하도시 SF. 화면 불빛 같은 시린 코발트, 전기 같은 파랑은 살리고 피부는 차갑게, 진한 검정과 강한 대비
-    '낙원 화성 지하도시': dict(sat=0.9, strong=1.0, knee=10.0, contrast=1.14, matte=0.0, hi_roll=0.03, bright=-0.08, mix=1.0,
-                        tint_hue=255.0, tint_amt=10.0, shadow_hue=272.0, shadow_amt=11.0, grain=0.1, bloom=0.0, vignette=0.35),
-    # 백야(숲·늪): 재벌가 집착 느와르. 블루 느와르: 크게 뺀 채도, 깊은 남색 그림자, 강한 대비, 어둡게 눌린 톤, 거친 입자
-    '백야 블루 느와르': dict(sat=0.7, strong=0.5, knee=12.0, contrast=1.16, matte=0.0, hi_roll=0.06, bright=-0.2, mix=1.0,
-                       tint_hue=266.0, tint_amt=7.0, shadow_hue=250.0, shadow_amt=10.0, grain=0.4, bloom=0.0, vignette=0.55),
 }
+# ---- 원래 필터 (피그마): 소프트 라이트 #9486FF 20% / 흐리게 16% 흐릿함 4 / 밝게 #BBB9D0 대각선 그라디언트 100→0% 30% ----
+ORIG = dict(PRESETS['보정 없음'], wash=0.20, wash_hue=300.0, soft=0.16, glow=0.30)
+PRESETS.update({
+    '원래 필터': dict(ORIG),
+    # ---- 작품별 (1.9.4): 모두 원래 필터에서 조금씩만 바꾼 것 ----
+    # 털캠: 풋풋하고 말간. 흐림을 빼서 또렷하게, 보라를 덜고 맑은 파랑, 대각선 빛을 더 밝게, 색은 살짝 생기 있게
+    '털캠 말간 청춘': dict(ORIG, wash=0.16, wash_hue=285.0, soft=0.0, glow=0.38, bright=0.06, contrast=1.04, sat=1.04),
+    # 주인님: 황궁 초상화. 장밋빛 도는 로열 퍼플, 붉은 벨벳·금장은 진하게, 대비 조금, 가장자리를 액자처럼 살짝 어둡게
+    '주인님 궁정 초상화': dict(ORIG, wash=0.26, wash_hue=318.0, glow=0.25, contrast=1.06, sat=1.03, vignette=0.25),
+    # 고해: 1909년 겨울. 눈빛 같은 라벤더, 조금 더 흐릿하고 밝게, 채도는 빼고, 오래된 사진 같은 입자
+    '고해 겨울 고백': dict(ORIG, wash=0.22, wash_hue=290.0, soft=0.22, glow=0.38, bright=0.04, sat=0.85, strong=0.7, grain=0.12),
+    # 낙원: 화성 지하도시 SF. 차가운 코발트·시안, 흐림은 덜고 대비를 올려 화면처럼 선명하게
+    '낙원 SF 코발트': dict(ORIG, wash=0.28, wash_hue=262.0, soft=0.06, glow=0.25, contrast=1.1, bright=-0.03,
+                     tint_hue=240.0, tint_amt=3.0),
+    # 백야(숲·늪): 느와르. 채도를 빼고 대비를 조금, 검정은 살짝 띄워서 너무 까맣지 않게, 거친 입자와 어두운 가장자리
+    '백야 느와르': dict(ORIG, wash=0.22, wash_hue=290.0, glow=0.22, sat=0.78, strong=0.7, contrast=1.06, bright=-0.06,
+                   matte=0.02, grain=0.25, vignette=0.3),
+})
 PARAM_KEYS = list(PRESETS['블루 뉴트럴'].keys())
 
 
@@ -79,7 +83,7 @@ def clean_params(p):
 
 def is_identity(p):
     q = PRESETS['보정 없음']
-    return all(abs(p[k] - q[k]) < 1e-6 for k in PARAM_KEYS if k not in ('tint_hue', 'shadow_hue', 'knee'))
+    return all(abs(p[k] - q[k]) < 1e-6 for k in PARAM_KEYS if k not in ('tint_hue', 'shadow_hue', 'knee', 'wash_hue'))
 
 
 # ------------------------------------------------------------------ 색감 보정
@@ -112,11 +116,56 @@ def grade(rgb, p):
     b2 = b2 + p['shadow_amt'] * math.sin(ts) * sh
     out = cv2.cvtColor(np.dstack([Ln * 100, a2, b2]).astype(np.float32), cv2.COLOR_Lab2RGB)
     out = np.clip(out, 0, 1)
+    if p.get('wash', 0) > 1e-6 or p.get('soft', 0) > 1e-6 or p.get('glow', 0) > 1e-6:
+        out = _layers(out, p.get('wash', 0.0), p.get('wash_hue', WASH_HUE), p.get('soft', 0.0), p.get('glow', 0.0))
     if p.get('bloom', 0) > 1e-6 or p.get('vignette', 0) > 1e-6 or p.get('grain', 0) > 1e-6:
         out = _film(out, p.get('grain', 0.0), p.get('bloom', 0.0), p.get('vignette', 0.0))
     if abs(p['mix'] - 1.0) > 1e-6:
         out = np.clip(rgb + (out - rgb) * p['mix'], 0, 1)
     return out
+
+
+def _hex(h):
+    return np.array([int(h[i:i + 2], 16) / 255.0 for i in (1, 3, 5)], np.float32)
+
+
+WASH_RGB = _hex('#9486FF')      # 원래 필터: 소프트 라이트 단색
+GLOW_RGB = _hex('#BBB9D0')      # 원래 필터: 밝게 그라디언트
+_wl = cv2.cvtColor(WASH_RGB[None, None], cv2.COLOR_RGB2Lab)[0, 0]
+WASH_L, WASH_C = float(_wl[0]), float(math.hypot(_wl[1], _wl[2]))
+WASH_HUE = math.degrees(math.atan2(_wl[2], _wl[1])) % 360
+
+
+def wash_color(hue):
+    """#9486FF 와 같은 밝기·채도로 색상각만 돌린 색 (hue 가 기본값이면 정확히 #9486FF)"""
+    if abs(hue - WASH_HUE) < 0.5:     # 300° = #9486FF
+        return WASH_RGB
+    t = math.radians(hue)
+    lab = np.array([[[WASH_L, WASH_C * math.cos(t), WASH_C * math.sin(t)]]], np.float32)
+    return np.clip(cv2.cvtColor(lab, cv2.COLOR_Lab2RGB)[0, 0], 0, 1)
+
+
+def _layers(rgb, wash, hue, soft, glow):
+    """피그마 원래 필터를 그대로: ① 흐릿하게(soft) ② 소프트 라이트 단색(wash) ③ 밝게 대각선 그라디언트(glow).
+    크기는 그림 너비 1216px 기준이라 미리보기와 저장이 같은 느낌이에요."""
+    h, w = rgb.shape[:2]
+    out = rgb
+    if soft > 1e-6:
+        # 흐릿함 4 ≈ 1216px 너비에서 반경 4px. 흐린 그림을 soft 만큼 위에 겹침
+        sig = max(0.6, 2.0 * w / 1216.0)
+        out = out + (cv2.GaussianBlur(out, (0, 0), sig) - out) * soft
+    if wash > 1e-6:
+        c = wash_color(hue)[None, None, :]
+        b = out
+        d = np.where(b <= 0.25, ((16 * b - 12) * b + 4) * b, np.sqrt(np.clip(b, 0, 1)))
+        sl = np.where(c <= 0.5, b - (1 - 2 * c) * b * (1 - b), b + (2 * c - 1) * (d - b))
+        out = b + (sl - b) * wash
+    if glow > 1e-6:
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        a = 1.0 - np.clip((xx / max(w - 1, 1) + yy / max(h - 1, 1)) / 2.0, 0, 1)   # 왼쪽 위 100% → 오른쪽 아래 0%
+        lit = np.maximum(out, GLOW_RGB[None, None, :])
+        out = out + (lit - out) * (a * glow)[..., None]
+    return np.clip(out, 0, 1).astype(np.float32)
 
 
 def _film(rgb, grain, bloom, vignette):
