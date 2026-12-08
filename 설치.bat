@@ -45,6 +45,10 @@ if not exist "models\sam2\vision_encoder.onnx" curl.exe -L --fail -o "models\sam
 if not exist "models\sam2\vision_encoder.onnx_data" curl.exe -L --fail -o "models\sam2\vision_encoder.onnx_data.part" https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/main/onnx/vision_encoder.onnx_data && move /y "models\sam2\vision_encoder.onnx_data.part" "models\sam2\vision_encoder.onnx_data" >nul
 if not exist "models\sam2\prompt_encoder_mask_decoder.onnx" curl.exe -L --fail -o "models\sam2\prompt_encoder_mask_decoder.onnx.part" https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder.onnx && move /y "models\sam2\prompt_encoder_mask_decoder.onnx.part" "models\sam2\prompt_encoder_mask_decoder.onnx" >nul
 if not exist "models\sam2\prompt_encoder_mask_decoder.onnx_data" curl.exe -L --fail -o "models\sam2\prompt_encoder_mask_decoder.onnx_data.part" https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder.onnx_data && move /y "models\sam2\prompt_encoder_mask_decoder.onnx_data.part" "models\sam2\prompt_encoder_mask_decoder.onnx_data" >nul
+echo  얼굴 셀렉(내 안목 복사) AI 모델 받는 중... (약 550MB, 처음 한 번만)
+if not exist "models\anime_face.onnx" curl.exe -L --fail -o "models\anime_face.onnx.part" https://huggingface.co/deepghs/anime_face_detection/resolve/main/face_detect_v1.4_s/model.onnx && move /y "models\anime_face.onnx.part" "models\anime_face.onnx" >nul
+if not exist "models\dinov2_small.onnx" curl.exe -L --fail -o "models\dinov2_small.onnx.part" https://huggingface.co/onnx-community/dinov2-small-ONNX/resolve/main/onnx/model.onnx && move /y "models\dinov2_small.onnx.part" "models\dinov2_small.onnx" >nul
+if not exist "models\anime_aesthetic.onnx" curl.exe -L --fail -o "models\anime_aesthetic.onnx.part" https://huggingface.co/deepghs/anime_aesthetic/resolve/main/swinv2pv3_v0_448_ls0.2/model.onnx && move /y "models\anime_aesthetic.onnx.part" "models\anime_aesthetic.onnx" >nul
 if not exist "models\lama.onnx" echo  [주의] 모델을 못 받았어요. 머리 줄이기만 안 되고 나머지는 다 돼요. 나중에 이 파일을 다시 실행하면 돼요.
 echo  바탕화면 바로가기 만드는 중...
 ".venv\Scripts\python.exe" shortcut.py

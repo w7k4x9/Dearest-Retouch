@@ -1,16 +1,22 @@
-# 설치할 때 생기는 것
-프로그램/.venv/
-프로그램/설정.json
-프로그램/이름정리_기록/
+.venv/
 __pycache__/
 *.pyc
-# 설치.bat 이 내려받는 큰 AI 모델 (약 380MB)
-프로그램/models/anime_seg.onnx
-프로그램/models/lama.onnx
 *.part
-프로그램/작업기록.log
-프로그램/오류.log
-프로그램/.그래픽카드_사용중
-프로그램/models/dwpose.onnx
-프로그램/models/anime_eye.onnx
+*.tmp
+*.log
+.그래픽카드_사용중
+이전/
+시험_눈머리/
+프로그램/설정.json
+프로그램/edits.json
+프로그램/last_run.json
+프로그램/cull_feedback.json
+프로그램/cull_cache.json
+프로그램/char_buckets.json
+프로그램/안목_프로필.npz
+프로그램/nai_key.txt
+프로그램/이름정리_기록/
+프로그램/models/*.onnx
 프로그램/models/sam2/
+!프로그램/models/upscale_x4.onnx
+!프로그램/models/face_landmarker.task

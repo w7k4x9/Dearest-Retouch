@@ -162,3 +162,118 @@ def apply(rgb, per, alpha=None, L=None):
         else:
             out = cv2.remap(rgb.astype(np.float32), mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
     return np.clip(erase(out, per.get('erase')), 0, 1)
+
+
+# ------------------------------------------------------------------ 포토샵 픽셀 유동화 (Liquify)
+def liquify_apply_rgb(rgb_u8, ops):
+    """포토샵 픽셀 유동화 연산(ops)을 원본 해상도에 정확히 적용 (float32 역매핑 + INTER_CUBIC).
+    좌표 x, y, dx, dy, r 은 모두 이미지 가로 너비 W 기준 정규화 비율 (JS 60fps 캔버스와 동일 수식)."""
+    h, w = rgb_u8.shape[:2]
+    if not ops:
+        return rgb_u8.copy()
+    disp_x = np.zeros((h, w), np.float32)
+    disp_y = np.zeros((h, w), np.float32)
+
+    for op in ops:
+        t = op.get('t', 'push')
+        cx = float(op.get('x', 0.0)) * w
+        cy = float(op.get('y', 0.0)) * w
+        rad = max(2.0, float(op.get('r', 0.05)) * w)
+        st = float(np.clip(float(op.get('s', 0.45)), 0.01, 1.0))
+
+        x0 = max(0, int(np.floor(cx - rad)))
+        x1 = min(w, int(np.ceil(cx + rad)) + 1)
+        y0 = max(0, int(np.floor(cy - rad)))
+        y1 = min(h, int(np.ceil(cy + rad)) + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        rx = (xx - cx) / rad
+        ry = (yy - cy) / rad
+        d2 = rx * rx + ry * ry
+        inside = d2 < 1.0
+        if not inside.any():
+            continue
+
+        fall = np.where(inside, (1.0 - d2) ** 2, 0.0).astype(np.float32)
+
+        if t == 'restore':
+            k = np.clip(fall * (0.28 + 0.55 * st), 0.0, 1.0)
+            disp_x[y0:y1, x0:x1] *= (1.0 - k)
+            disp_y[y0:y1, x0:x1] *= (1.0 - k)
+        elif t == 'push':
+            vx = float(op.get('dx', 0.0)) * w
+            vy = float(op.get('dy', 0.0)) * w
+            step_x = -vx * fall * (0.35 + 0.65 * st)
+            step_y = -vy * fall * (0.35 + 0.65 * st)
+            sx = np.clip(xx + step_x - x0, 0, x1 - x0 - 1)
+            sy = np.clip(yy + step_y - y0, 0, y1 - y0 - 1)
+            old_dx = cv2.remap(disp_x[y0:y1, x0:x1], sx, sy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            old_dy = cv2.remap(disp_y[y0:y1, x0:x1], sx, sy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            disp_x[y0:y1, x0:x1] = np.where(inside, old_dx + step_x, disp_x[y0:y1, x0:x1])
+            disp_y[y0:y1, x0:x1] = np.where(inside, old_dy + step_y, disp_y[y0:y1, x0:x1])
+        elif t in ('pucker', 'bloat'):
+            sign = 1.0 if t == 'pucker' else -1.0
+            amp = sign * rad * 0.14 * st * fall
+            step_x = rx * amp
+            step_y = ry * amp
+            sx = np.clip(xx + step_x - x0, 0, x1 - x0 - 1)
+            sy = np.clip(yy + step_y - y0, 0, y1 - y0 - 1)
+            old_dx = cv2.remap(disp_x[y0:y1, x0:x1], sx, sy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            old_dy = cv2.remap(disp_y[y0:y1, x0:x1], sx, sy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            disp_x[y0:y1, x0:x1] = np.where(inside, old_dx + step_x, disp_x[y0:y1, x0:x1])
+            disp_y[y0:y1, x0:x1] = np.where(inside, old_dy + step_y, disp_y[y0:y1, x0:x1])
+
+    yy_all, xx_all = np.mgrid[0:h, 0:w].astype(np.float32)
+    mx = np.clip(xx_all + disp_x, 0, w - 1)
+    my = np.clip(yy_all + disp_y, 0, h - 1)
+    return cv2.remap(rgb_u8, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def liquify_save_file(orig_path, ops):
+    """원본 파일을 이전\\픽셀유동화 에 백업하고, 고해상도 픽셀 유동화 결과를 메타데이터 보존하며 저장."""
+    import os, shutil, time
+    from PIL import Image, ImageOps, PngImagePlugin
+
+    d, name = os.path.split(orig_path)
+    bk_dir = os.path.join(d, '이전', '픽셀유동화')
+    os.makedirs(bk_dir, exist_ok=True)
+    stem, ext = os.path.splitext(name)
+    ts = time.strftime('%Y%m%d_%H%M%S')
+    bk_path = os.path.join(bk_dir, f'{stem}_{ts}{ext}')
+    if not os.path.exists(bk_path):
+        shutil.copy2(orig_path, bk_path)
+
+    with Image.open(orig_path) as raw_im:
+        orig_info = dict(raw_im.info or {})
+        im = ImageOps.exif_transpose(raw_im)
+        has_alpha = im.mode == 'RGBA'
+        arr = np.asarray(im.convert('RGBA' if has_alpha else 'RGB'))
+
+    out_arr = liquify_apply_rgb(arr, ops)
+    out_im = Image.fromarray(out_arr)
+
+    tmp = orig_path + '.liq.tmp'
+    low = ext.lower()
+    if low == '.webp':
+        kw = dict(quality=95, method=4)
+        if orig_info.get('exif'):
+            kw['exif'] = orig_info['exif']
+        out_im.save(tmp, 'WEBP', **kw)
+    elif low in ('.jpg', '.jpeg'):
+        kw = dict(quality=95, subsampling=0)
+        if orig_info.get('exif'):
+            kw['exif'] = orig_info['exif']
+        out_im.convert('RGB').save(tmp, 'JPEG', **kw)
+    else:
+        pnginfo = PngImagePlugin.PngInfo()
+        for k, v in orig_info.items():
+            if isinstance(v, str) and k not in ('dpi', 'gamma', 'srgb'):
+                try:
+                    pnginfo.add_text(k, v)
+                except Exception:
+                    pass
+        out_im.save(tmp, 'PNG', compress_level=4, pnginfo=pnginfo)
+    os.replace(tmp, orig_path)
+    return bk_path

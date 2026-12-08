@@ -1,0 +1,701 @@
+/* 보정 작업실 v2.0 — 공통 상태, API 브릿지, 모달/토스트, 창/단축키, 파일 목록 */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+
+window.APP = {
+  tab: 'cull',
+  state: null,
+  sources: [],
+  activeSid: null,
+  files: [],        // 현재 켜진 소스(또는 선택 소스)의 파일 객체 배열
+  curPath: null,    // 현재 선택된 이미지 경로 (탭 간 동기화!)
+  excluded: new Set(),
+  perKeys: new Set(),
+  cropOv: {},
+  recursive: true,
+  useGpu: true,
+};
+
+function api(fn, ...args) {
+  return window.pywebview.api[fn](...args);
+}
+
+function toast(msg, kind = '') {
+  const wrap = $('#toastWrap');
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.25s'; setTimeout(() => el.remove(), 260); }, 2800);
+}
+
+/* 공통 다이얼로그 (z-index 최상단, Esc/Enter 완벽 지원) */
+let _askResolve = null;
+function ask(title, msg, { input = false, def = '', okText = '확인', cancelText = '취소', alertOnly = false } = {}) {
+  return new Promise(resolve => {
+    _askResolve = resolve;
+    $('#askTitle').textContent = title;
+    $('#askMsg').textContent = msg || '';
+    const inp = $('#askInput');
+    inp.classList.toggle('hidden', !input);
+    inp.value = def;
+    $('#askOk').textContent = okText;
+    $('#askCancel').textContent = cancelText;
+    $('#askCancel').classList.toggle('hidden', alertOnly);
+    $('#askScrim').classList.add('show');
+    if (input) setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  });
+}
+function _closeAsk(ok) {
+  if (!_askResolve) return;
+  const r = _askResolve; _askResolve = null;
+  $('#askScrim').classList.remove('show');
+  const inp = $('#askInput');
+  if (!inp.classList.contains('hidden')) r(ok ? inp.value : null);
+  else r(ok);
+}
+$('#askOk').onclick = () => _closeAsk(true);
+$('#askCancel').onclick = () => _closeAsk(false);
+$('#askScrim').onclick = e => { if (e.target === $('#askScrim')) _closeAsk(false); };
+
+/* 라이트박스 (원본 크게 보기 — 썸네일 즉시 표시 후 고해상도 업그레이드 + 오류 폴백) */
+let _lbItem = null;
+let _lbSeq = 0;
+function openLightbox(item) {
+  _lbItem = item;
+  const seq = ++_lbSeq;
+  const img = $('#lbImg');
+  const fastSrc = item.thumb_url || item.face_url || '';
+  const hiSrc = item.raw_url || item.raw || item.after_raw || fastSrc;
+
+  img.onerror = null;
+  img.style.visibility = 'visible';
+  if (fastSrc && fastSrc !== hiSrc) {
+    img.src = fastSrc;
+  } else {
+    img.src = hiSrc;
+  }
+
+  if (hiSrc && hiSrc !== fastSrc) {
+    const pre = new Image();
+    pre.onload = () => {
+      if (_lbSeq === seq && _lbItem === item) img.src = hiSrc;
+    };
+    pre.onerror = async () => {
+      if (_lbSeq !== seq || _lbItem !== item) return;
+      if (item.path) {
+        try {
+          const fresh = await api('raw_url', item.path, 1600);
+          if (_lbSeq === seq && fresh) img.src = fresh;
+        } catch (_) {}
+      }
+    };
+    pre.src = hiSrc;
+  } else if (!hiSrc && item.path) {
+    api('raw_url', item.path, 1600).then(u => {
+      if (_lbSeq === seq && u) img.src = u;
+    }).catch(() => {});
+  }
+
+  $('#lbName').textContent = item.name || '';
+  $('#lbMeta').textContent = item.score != null ? `얼굴 점수 ${item.score}점` : '';
+  $('#lbGood').classList.toggle('hidden', !item._fromCull);
+  $('#lbBad').classList.toggle('hidden', !item._fromCull);
+  $('#lightbox').classList.add('show');
+}
+function closeLightbox() {
+  _lbSeq++;
+  $('#lightbox').classList.remove('show');
+  $('#lbImg').src = '';
+  _lbItem = null;
+}
+$('#lbClose').onclick = closeLightbox;
+$('#lightbox').onclick = e => { if (e.target === $('#lightbox')) closeLightbox(); };
+$('#lbGood').onclick = () => { if (_lbItem && window.CULL) window.CULL.markItem(_lbItem.path, 'good'); closeLightbox(); };
+$('#lbBad').onclick = () => { if (_lbItem && window.CULL) window.CULL.markItem(_lbItem.path, 'bad'); closeLightbox(); };
+$('#lbNai').onclick = () => { if (_lbItem) { const p = _lbItem.path; closeLightbox(); jumpToNai(p); } };
+
+/* 줌 & 비교 슬라이더 공용 헬퍼 */
+class CompareZoomer {
+  constructor({ wrap, inner, divider, clip, pctEl, onSplit }) {
+    this.wrap = wrap; this.inner = inner; this.divider = divider; this.clip = clip; this.pctEl = pctEl;
+    this.scale = 1; this.tx = 0; this.ty = 0; this.split = 0.5; this.holdOrig = false;
+    this._drag = null; this.onSplit = onSplit;
+    this._bind();
+  }
+  _bind() {
+    if (this.divider) {
+      this.divider.onpointerdown = e => {
+        e.stopPropagation();
+        this.divider.setPointerCapture(e.pointerId);
+        this._drag = 'split';
+      };
+      this.divider.onpointermove = e => {
+        if (this._drag !== 'split') return;
+        const r = this.inner.getBoundingClientRect();
+        this.setSplit((e.clientX - r.left) / Math.max(r.width, 1));
+      };
+      this.divider.onpointerup = () => { this._drag = null; };
+    }
+    this.wrap.addEventListener('wheel', e => {
+      if (e.target.closest('.zoom-bar')) return;
+      e.preventDefault();
+      const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      this.setScale(this.scale * f);
+    }, { passive: false });
+    this.wrap.addEventListener('pointerdown', e => {
+      if (e.target.closest('.cmp-divider, .zoom-bar, canvas')) return;
+      if (e.button !== 0 || this.scale <= 1.01) return;
+      this._drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty };
+      this.wrap.setPointerCapture(e.pointerId);
+    });
+    this.wrap.addEventListener('pointermove', e => {
+      if (!this._drag || this._drag === 'split') return;
+      this.tx = this._drag.tx + (e.clientX - this._drag.x);
+      this.ty = this._drag.ty + (e.clientY - this._drag.y);
+      this.apply();
+    });
+    this.wrap.addEventListener('pointerup', () => { if (this._drag !== 'split') this._drag = null; });
+  }
+  setSplit(v) {
+    this.split = Math.max(0.02, Math.min(0.98, v));
+    this.applySplit();
+    if (this.onSplit) this.onSplit(this.split);
+  }
+  setHoldOrig(on) { this.holdOrig = !!on; this.applySplit(); }
+  applySplit() {
+    if (!this.clip || !this.divider) return;
+    const pct = this.holdOrig ? 100 : (this.split * 100);
+    this.clip.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+    this.divider.style.left = pct + '%';
+  }
+  setScale(s) {
+    this.scale = Math.max(0.5, Math.min(6, s));
+    if (this.scale <= 1.01) { this.scale = 1; this.tx = 0; this.ty = 0; }
+    this.apply();
+  }
+  fit() { this.scale = 1; this.tx = 0; this.ty = 0; this.apply(); }
+  oneToOne(natW) {
+    const r = this.inner.getBoundingClientRect();
+    const baseW = r.width / this.scale;
+    if (natW && baseW > 10) this.setScale(natW / baseW);
+    else this.setScale(2);
+  }
+  apply() {
+    this.inner.style.transform = `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})`;
+    if (this.pctEl) this.pctEl.textContent = this.scale <= 1.01 ? '맞춤' : Math.round(this.scale * 100) + '%';
+  }
+}
+window.CompareZoomer = CompareZoomer;
+
+/* 탭 전환 */
+function switchTab(tab) {
+  APP.tab = tab;
+  $$('#mainNav .nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('.tab-view').forEach(s => s.classList.toggle('active', s.id === 'tab-' + tab));
+  renderActiveStrip();
+  if (tab === 'cull' && window.CULL) window.CULL.onEnter();
+  if (tab === 'nai' && window.NAI) window.NAI.onEnter();
+  if (tab === 'retouch' && window.RETOUCH) window.RETOUCH.onEnter();
+  if (tab === 'crop' && window.CROP) window.CROP.onEnter();
+  if (tab === 'review' && window.REVIEW) window.REVIEW.onEnter();
+}
+window.switchTab = switchTab;
+
+function jumpToNai(path) {
+  if (path) APP.curPath = path;
+  switchTab('nai');
+  if (window.NAI) window.NAI.selectPath(path || APP.curPath);
+}
+window.jumpToNai = jumpToNai;
+
+$$('#mainNav .nav-tab').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
+
+/* macOS 파란 슬라이더 채움(--p) 자동 동기화 */
+function syncRangeFill(el) {
+  if (!el || el.type !== 'range') return;
+  const mn = parseFloat(el.min || 0), mx = parseFloat(el.max || 100), v = parseFloat(el.value || 0);
+  const pct = mx > mn ? Math.max(0, Math.min(100, ((v - mn) / (mx - mn)) * 100)) : 0;
+  el.style.setProperty('--p', pct.toFixed(1) + '%');
+}
+function syncAllRangeFills() {
+  $$('input[type="range"]').forEach(syncRangeFill);
+}
+window.syncRangeFill = syncRangeFill;
+window.syncAllRangeFills = syncAllRangeFills;
+document.addEventListener('input', e => { if (e.target && e.target.type === 'range') syncRangeFill(e.target); });
+
+/* 소스 목록 렌더 & 파일 동기화 */
+const SVG_FOLDER = '<svg class="src-ic" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2A1.4 1.4 0 0 1 3.2 2.8h3.1l1.4 1.6h5.1a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H3.2a1.4 1.4 0 0 1-1.4-1.4V4.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
+const SVG_FILE = '<svg class="src-ic" width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="3" y="2" width="10" height="12" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 6h5M5.5 9h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
+
+function renderSources() {
+  const list = $('#srcList');
+  const srcs = APP.sources || [];
+  let totalAll = 0, totalAct = 0;
+  srcs.forEach(s => { if (s.on) { totalAll += s.count; totalAct += s.active_count; } });
+  $('#sideTotal').textContent = totalAct === totalAll ? `${totalAll}장` : `${totalAct}/${totalAll}장`;
+
+  const activeSrc = srcs.find(s => s.id === APP.activeSid) || srcs.find(s => s.on) || srcs[0];
+  if ($('#ttlName')) $('#ttlName').textContent = activeSrc ? activeSrc.name : '보정 작업실';
+  if ($('#ttlSub')) {
+    $('#ttlSub').textContent = srcs.length
+      ? `${srcs.length}개 항목 · ${totalAct === totalAll ? totalAll + '장' : totalAct + '/' + totalAll + '장'}`
+      : '폴더를 추가해 주세요';
+  }
+
+  const nExcl = APP.excluded.size;
+  $('#exclRow').classList.toggle('hidden', nExcl === 0);
+  $('#exclInfo').textContent = `셀렉 제외 ${nExcl}장`;
+
+  if (!srcs.length) {
+    list.innerHTML = '';
+    return;
+  }
+  list.innerHTML = '';
+  srcs.forEach(s => {
+    const el = document.createElement('div');
+    el.className = 'src-item' + (APP.activeSid === s.id ? ' active' : '') + (s.on ? '' : ' off');
+    const countTxt = s.active_count === s.count ? `${s.count}` : `${s.active_count}/${s.count}`;
+    el.innerHTML = `
+      <input type="checkbox" ${s.on ? 'checked' : ''}>
+      ${s.kind === 'files' ? SVG_FILE : SVG_FOLDER}
+      <span class="src-name" title="${s.path}">${s.name}</span>
+      ${s.cfg ? `<span class="src-cfg-tag">${s.cfg.preset || '개별'}</span>` : ''}
+      <span class="src-ct">${countTxt}</span>
+      <button class="src-del" title="목록에서 빼기">×</button>
+    `;
+    el.querySelector('input').onclick = async e => {
+      e.stopPropagation();
+      APP.sources = await api('toggle_source', s.id, e.target.checked);
+      await refreshFiles();
+    };
+    el.querySelector('.src-del').onclick = async e => {
+      e.stopPropagation();
+      APP.sources = await api('remove_source', s.id);
+      if (APP.activeSid === s.id) APP.activeSid = APP.sources[0]?.id || null;
+      await refreshFiles();
+    };
+    el.onclick = async () => {
+      APP.activeSid = s.id;
+      renderSources();
+      if (window.RETOUCH) window.RETOUCH.syncFolderScope();
+      await refreshFiles(s.id);
+    };
+    list.appendChild(el);
+  });
+}
+
+let _refreshSeq = 0;
+let _filesVer = 0;
+const _stripVer = { '#naiStrip': -1, '#rtStrip': -1, '#cpStrip': -1 };
+const _stripObs = {};
+
+async function refreshFiles(focusSid = null) {
+  const seq = ++_refreshSeq;
+  renderSources();
+  const files = await api('list_files', focusSid);
+  if (seq !== _refreshSeq) return; // 더 최신 폴더 변경이 있으면 이전 응답 폐기!
+  APP.files = files || [];
+  _filesVer++;
+  if (!APP.files.some(f => f.path === APP.curPath)) {
+    const firstActive = APP.files.find(f => !f.excluded) || APP.files[0];
+    APP.curPath = firstActive ? firstActive.path : null;
+  }
+  renderActiveStrip(true);
+  if (APP.tab === 'cull' && window.CULL) window.CULL.onFilesChanged();
+  if (APP.tab === 'retouch' && window.RETOUCH) window.RETOUCH.onFilesChanged();
+  if (APP.tab === 'nai' && window.NAI) window.NAI.onFilesChanged();
+  if (APP.tab === 'crop' && window.CROP) window.CROP.onFilesChanged();
+}
+window.refreshFiles = refreshFiles;
+
+/* 지연 로딩 필름스트립 렌더러 (보이는 탭만 렌더 + IntersectionObserver로 뷰포트 주변만 썸네일 로드!) */
+function renderFilmstrip(containerId, onSelect, force = false) {
+  const box = $(containerId);
+  if (!box) return;
+  if (!force && _stripVer[containerId] === _filesVer) {
+    syncStripActive();
+    return;
+  }
+  _stripVer[containerId] = _filesVer;
+  if (_stripObs[containerId]) {
+    _stripObs[containerId].disconnect();
+    delete _stripObs[containerId];
+  }
+  box.innerHTML = '';
+  if (!APP.files.length) return;
+
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      const im = en.target;
+      if (im.dataset.src) {
+        im.src = im.dataset.src;
+        delete im.dataset.src;
+      }
+      obs.unobserve(im);
+    });
+  }, { root: box, rootMargin: '280px' });
+  _stripObs[containerId] = obs;
+
+  const frag = document.createDocumentFragment();
+  APP.files.forEach((f, idx) => {
+    const d = document.createElement('div');
+    d.className = 'fth' + (f.path === APP.curPath ? ' active' : '') + (APP.excluded.has(f.path) ? ' excluded' : '');
+    d.dataset.path = f.path;
+    d.title = `${f.name} (${idx + 1}/${APP.files.length})`;
+    d.innerHTML = `
+      <img data-src="${f.thumb}" alt="">
+      <div class="fth-name">${f.name}</div>
+      ${APP.perKeys.has(f.path) ? '<span class="fth-dot edited" title="개별 손보기 있음"></span>' : ''}
+      ${APP.cropOv[f.path] ? '<span class="fth-dot adj" style="right:14px;" title="자르기 위치 조정됨"></span>' : ''}
+      <button class="fth-x" title="이 장 포함/제외 (X)">${APP.excluded.has(f.path) ? '+' : '×'}</button>
+    `;
+    obs.observe(d.querySelector('img'));
+    d.querySelector('.fth-x').onclick = async e => {
+      e.stopPropagation();
+      await toggleExcludePath(f.path);
+    };
+    d.onclick = () => {
+      APP.curPath = f.path;
+      syncStripActive();
+      onSelect(f.path);
+    };
+    frag.appendChild(d);
+  });
+  box.appendChild(frag);
+  syncStripActive();
+}
+
+function syncStripActive() {
+  $$('.filmstrip .fth').forEach(el => {
+    const act = el.dataset.path === APP.curPath;
+    el.classList.toggle('active', act);
+    el.classList.toggle('excluded', APP.excluded.has(el.dataset.path));
+    if (act) el.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
+  });
+}
+window.syncStripActive = syncStripActive;
+
+function renderActiveStrip(force = false) {
+  if (APP.tab === 'nai') renderFilmstrip('#naiStrip', p => window.NAI && window.NAI.selectPath(p), force);
+  else if (APP.tab === 'retouch') renderFilmstrip('#rtStrip', p => window.RETOUCH && window.RETOUCH.selectPath(p), force);
+  else if (APP.tab === 'crop') renderFilmstrip('#cpStrip', p => window.CROP && window.CROP.selectPath(p), force);
+}
+function renderAllStrips() {
+  _filesVer++;
+  renderActiveStrip(true);
+}
+window.renderAllStrips = renderAllStrips;
+
+async function toggleExcludePath(path) {
+  if (APP.excluded.has(path)) APP.excluded.delete(path);
+  else APP.excluded.add(path);
+  await api('set_excluded', [...APP.excluded]);
+  APP.sources = await api('rescan', APP.recursive);
+  renderSources();
+  renderAllStrips();
+  if (window.RETOUCH) window.RETOUCH.updateBatchButton();
+}
+window.toggleExcludePath = toggleExcludePath;
+
+/* 필름스트립 마우스 휠 가로 스크롤 */
+$$('.filmstrip').forEach(st => {
+  st.addEventListener('wheel', e => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      st.scrollLeft += e.deltaY * 1.4;
+    }
+  }, { passive: false });
+});
+
+/* 폴더/파일 추가 & 드래그앤드롭 */
+$('#btnAddFolder').onclick = async () => {
+  const s = await api('pick_folder', APP.recursive);
+  if (s) { APP.sources = s; await refreshFiles(); }
+};
+$('#btnAddFiles').onclick = async () => {
+  const s = await api('pick_files', APP.recursive);
+  if (s) { APP.sources = s; await refreshFiles(); }
+};
+$('#chkRec').onchange = async e => {
+  APP.recursive = e.target.checked;
+  APP.sources = await api('rescan', APP.recursive);
+  await refreshFiles();
+};
+$('#btnClearExcl').onclick = async () => {
+  APP.excluded.clear();
+  await api('set_excluded', []);
+  APP.sources = await api('rescan', APP.recursive);
+  await refreshFiles();
+  toast('제외된 파일을 모두 다시 포함했어요');
+};
+$('#btnToggleSide').onclick = () => $('#sidebar').classList.toggle('collapsed');
+
+window.onDropped = async paths => {
+  $('#dropOv').classList.remove('show');
+  if (!paths || !paths.length) return;
+  APP.sources = await api('add_paths', paths, APP.recursive);
+  await refreshFiles();
+  toast(`${paths.length}개 항목을 불러왔어요`, 'good');
+};
+let _dragN = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); _dragN++; $('#dropOv').classList.add('show'); });
+window.addEventListener('dragleave', () => { _dragN = Math.max(0, _dragN - 1); if (!_dragN) $('#dropOv').classList.remove('show'); });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => { e.preventDefault(); _dragN = 0; $('#dropOv').classList.remove('show'); });
+
+/* 이름 정리 모달 */
+$('#btnRenameModal').onclick = async () => {
+  const plan = await api('rename_preview');
+  const hasUndo = await api('has_rename_log');
+  $('#btnRenameUndo').classList.toggle('hidden', !hasUndo);
+  const okItems = plan.filter(p => p.status === 'ok');
+  const box = $('#renameList');
+  if (!plan.length) {
+    box.textContent = '불러온 파일이 없어요.';
+  } else if (!okItems.length) {
+    box.textContent = `정리할 번호가 붙은 파일이 없어요. (총 ${plan.length}장 검사 완료)`;
+  } else {
+    box.textContent = okItems.map(p => `${p.old}  →  ${p.new}`).join('\n');
+    const skip = plan.filter(p => p.status === 'conflict' || p.status === 'exists');
+    if (skip.length) box.textContent += `\n\n[건너뜀 ${skip.length}개 — 이름 겹침]\n` + skip.map(p => `- ${p.old}`).join('\n');
+  }
+  $('#btnRenameApply').disabled = okItems.length === 0;
+  $('#btnRenameApply').textContent = `이름 바꾸기 (${okItems.length}개)`;
+  $('#renameScrim').classList.add('show');
+};
+const closeRename = () => $('#renameScrim').classList.remove('show');
+$('#btnRenameClose').onclick = closeRename;
+$('#btnRenameCancel').onclick = closeRename;
+$('#btnRenameApply').onclick = async () => {
+  const r = await api('rename_apply', APP.recursive);
+  APP.sources = r.sources;
+  closeRename();
+  await refreshFiles();
+  toast(`${r.done}개 파일 이름을 정리했어요`, 'good');
+};
+$('#btnRenameUndo').onclick = async () => {
+  const r = await api('rename_undo', APP.recursive);
+  APP.sources = r.sources;
+  closeRename();
+  await refreshFiles();
+  toast(`${r.done}개 파일 이름을 원래대로 되돌렸어요`);
+};
+
+/* GPU 전환 & 창 제어 */
+if ($('#chkGpu')) {
+  $('#chkGpu').onchange = async e => {
+    const want = e.target.checked;
+    const r = await api('set_gpu', want);
+    if (!r.ok) {
+      e.target.checked = APP.useGpu;
+      toast(r.why || '전환 실패', 'bad');
+      return;
+    }
+    APP.useGpu = want;
+    updateGpuBadge(r.device);
+    toast(APP.useGpu ? '그래픽카드(DirectML) 모드로 전환했어요' : 'CPU 모드로 전환했어요');
+  };
+}
+function updateGpuBadge(dev) {
+  if ($('#chkGpu')) $('#chkGpu').checked = !!APP.useGpu;
+  if (dev && $('#devLabel')) $('#devLabel').textContent = dev;
+}
+
+$('#winMin').onclick = () => api('win_min');
+$('#winMax').onclick = () => api('win_max');
+$('#winClose').onclick = () => api('win_close');
+if ($('#mainTopbar')) {
+  $('#mainTopbar').ondblclick = e => {
+    if (e.target.closest('button, nav, input, select')) return;
+    api('win_max');
+  };
+}
+
+/* macOS 라이트/다크 테마 전환 (단색 SF 아이콘) */
+const SVG_MOON = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M13.5 9.8A5.7 5.7 0 0 1 6.2 2.5a5.8 5.8 0 1 0 7.3 7.3z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
+const SVG_SUN = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+function applyTheme(t) {
+  if (t === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    if ($('#btnThemeToggle')) $('#btnThemeToggle').innerHTML = SVG_SUN;
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+    if ($('#btnThemeToggle')) $('#btnThemeToggle').innerHTML = SVG_MOON;
+  }
+  try { localStorage.setItem('retouch_theme', t); } catch (_) {}
+}
+applyTheme((() => { try { return localStorage.getItem('retouch_theme') || 'light'; } catch (_) { return 'light'; } })());
+if ($('#btnThemeToggle')) {
+  $('#btnThemeToggle').onclick = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    applyTheme(isDark ? 'light' : 'dark');
+  };
+}
+
+/* 창 크기 조절 그립 */
+$$('[data-grip]').forEach(g => {
+  g.onpointerdown = async e => {
+    const mode = g.dataset.grip;
+    const [w0, h0] = await api('win_size');
+    const x0 = e.screenX, y0 = e.screenY;
+    g.setPointerCapture(e.pointerId);
+    g.onpointermove = ev => {
+      const nw = mode.includes('r') ? w0 + (ev.screenX - x0) : w0;
+      const nh = mode.includes('b') ? h0 + (ev.screenY - y0) : h0;
+      api('win_resize', nw, nh);
+    };
+    g.onpointerup = () => { g.onpointermove = null; };
+  };
+});
+
+/* 배치 진행/완료 공용 모달 콜백 */
+window.showRunModal = (title) => {
+  $('#runTitle').textContent = title;
+  $('#runFill').style.width = '0%';
+  $('#runCur').textContent = '준비 중…';
+  $('#runStat').textContent = '0 / 0';
+  $('#runEta').textContent = '';
+  $('#runLog').classList.add('hidden');
+  $('#runLog').textContent = '';
+  $('#runFoot').innerHTML = '<button class="btn btn-bad" id="btnRunCancel">중지</button>';
+  $('#btnRunCancel').onclick = () => api('cancel');
+  $('#runScrim').classList.add('show');
+};
+
+window.onProgress = d => {
+  const pct = d.total ? Math.round((d.n / d.total) * 100) : 0;
+  $('#runFill').style.width = pct + '%';
+  $('#runCur').textContent = d.current || '';
+  $('#runStat').textContent = `${d.n} / ${d.total}`;
+  if (d.eta != null && d.eta > 0) $('#runEta').textContent = `남은 시간 약 ${Math.ceil(d.eta)}초`;
+};
+
+window.onFinished = st => {
+  if (st.error) {
+    $('#runTitle').textContent = '처리 오류';
+    $('#runLog').classList.remove('hidden');
+    $('#runLog').textContent = st.error + '\n' + (st.trace || '');
+    $('#runFoot').innerHTML = '<button class="btn btn-primary" onclick="$(\'#runScrim\').classList.remove(\'show\')">닫기</button>';
+    return;
+  }
+  $('#runFill').style.width = '100%';
+  $('#runTitle').textContent = st.cancelled ? '처리 중지됨' : '처리 완료!';
+  $('#runEta').textContent = `${(st.elapsed || 0).toFixed(1)}초 소요`;
+  const lines = [`완료 ${st.done || 0}장 · 건너뜀 ${st.skipped || 0}장 · 실패 ${st.failed || 0}장`];
+  if (st.nose_fixed) lines.push(`코 광택 제거: ${st.nose_fixed}장`);
+  if (st.recolored) lines.push(`캐릭터 색 적용: ${st.recolored}장`);
+  if (st.review && st.review.length) lines.push('\n[확인 필요]\n' + st.review.join('\n'));
+  if (st.noface_files && st.noface_files.length) lines.push('\n[얼굴 미검출]\n' + st.noface_files.join('\n'));
+  if (st.errors && st.errors.length) lines.push('\n[오류]\n' + st.errors.join('\n'));
+  $('#runLog').classList.remove('hidden');
+  $('#runLog').textContent = lines.join('\n');
+
+  const foot = $('#runFoot');
+  foot.innerHTML = '';
+  if (st.open) {
+    const bOpen = document.createElement('button');
+    bOpen.className = 'btn'; bOpen.textContent = '결과 폴더 열기';
+    bOpen.onclick = () => api('open_folder', st.open);
+    foot.appendChild(bOpen);
+  }
+  if (st.outputs_n) {
+    const bRv = document.createElement('button');
+    bRv.className = 'btn btn-primary'; bRv.textContent = `결과 검수 (${st.outputs_n}장)`;
+    bRv.onclick = () => { $('#runScrim').classList.remove('show'); switchTab('review'); };
+    foot.appendChild(bRv);
+    if (window.REVIEW) window.REVIEW.refreshBadge();
+  }
+  const bClose = document.createElement('button');
+  bClose.className = 'btn'; bClose.textContent = '닫기';
+  bClose.onclick = () => $('#runScrim').classList.remove('show');
+  foot.appendChild(bClose);
+};
+
+/* 전역 키보드 단축키 (INPUT/TEXTAREA/SELECT 완벽 가드!) */
+document.addEventListener('keydown', e => {
+  if ($('#askScrim').classList.contains('show')) {
+    if (e.key === 'Escape') { e.preventDefault(); _closeAsk(false); }
+    if (e.key === 'Enter') { e.preventDefault(); _closeAsk(true); }
+    return;
+  }
+  if ($('#lightbox').classList.contains('show')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+    return;
+  }
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !['checkbox', 'range', 'button'].includes(e.target.type))) return;
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+    e.preventDefault(); $('#btnAddFolder').click(); return;
+  }
+  if (APP.tab === 'cull' && window.CULL) { window.CULL.onKeyDown(e); return; }
+  if (APP.tab === 'nai' && window.NAI) { window.NAI.onKeyDown(e); return; }
+  if (APP.tab === 'retouch' && window.RETOUCH) { window.RETOUCH.onKeyDown(e); return; }
+  if (APP.tab === 'crop' && window.CROP) { window.CROP.onKeyDown(e); return; }
+  if (APP.tab === 'review' && window.REVIEW) { window.REVIEW.onKeyDown(e); return; }
+});
+document.addEventListener('keyup', e => {
+  if (e.code === 'Space') {
+    if (window.RETOUCH) window.RETOUCH.setHoldOrig(false);
+    if (window.NAI) window.NAI.setHoldOrig(false);
+    if (window.REVIEW) window.REVIEW.setHoldOrig(false);
+  }
+});
+
+/* 앱 부트스트랩 */
+async function boot() {
+  const st = await api('get_state');
+  APP.state = st;
+  APP.sources = st.sources || [];
+  APP.excluded = new Set(st.excluded || []);
+  APP.perKeys = new Set(st.per_keys || []);
+  APP.cropOv = st.crop_ov || {};
+  APP.useGpu = !!st.use_gpu;
+  $('#verPill').textContent = 'v' + st.version;
+  updateGpuBadge();
+  api('device').then(d => updateGpuBadge(d));
+  if (st.gpu_notice) toast(st.gpu_notice, 'bad');
+
+  if (window.CULL) window.CULL.init(st);
+  if (window.NAI) window.NAI.init(st);
+  if (window.RETOUCH) window.RETOUCH.init(st);
+  if (window.CROP) window.CROP.init(st);
+  if (window.REVIEW) window.REVIEW.init(st);
+  syncAllRangeFills();
+
+  await refreshFiles();
+
+  // 업데이트 확인 (백그라운드)
+  api('check_update').then(u => {
+    if (u && u.newer) {
+      const b = $('#btnUpdate');
+      b.classList.remove('hidden');
+      b.textContent = `업데이트 v${u.latest}`;
+      b.onclick = async () => {
+        const ok = await ask(`새 버전 v${u.latest}`, (u.notes || []).join('\n') || '지금 업데이트할까요?', { okText: '업데이트' });
+        if (!ok) return;
+        showRunModal(`v${u.latest} 업데이트 중…`);
+        window.onUpdateProgress = m => { $('#runCur').textContent = m; };
+        window.onUpdateDone = r => {
+          if (r.ok) {
+            $('#runTitle').textContent = '업데이트 완료!';
+            $('#runFill').style.width = '100%';
+            $('#runCur').textContent = '앱을 다시 켜면 새 버전이 적용돼요.';
+            $('#runFoot').innerHTML = '<button class="btn btn-primary" onclick="api(\'restart_app\')">지금 다시 켜기</button>';
+          } else {
+            $('#runTitle').textContent = '업데이트 실패';
+            $('#runCur').textContent = r.error || '';
+            $('#runFoot').innerHTML = '<button class="btn" onclick="$(\'#runScrim\').classList.remove(\'show\')">닫기</button>';
+          }
+        };
+        api('apply_update');
+      };
+    }
+  }).catch(() => {});
+}
+
+window.addEventListener('pywebviewready', boot);
+if (window.pywebview && window.pywebview.api) boot();

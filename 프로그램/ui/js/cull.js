@@ -1,0 +1,596 @@
+/* ① 셀렉 — 내 안목 복사 2갈래 얼굴 선별 (그룹 후보 비교 + 세트 수준 이하 솎아내기) */
+window.CULL = (() => {
+  let mode = 'group';      // 'group' | 'set'
+  let data = null;         // 분석 결과
+  let curGroupIdx = 0;
+  let setFilter = 'all';   // 'all' | 'bad' | 'warn' | 'good'
+  let setChar = 'ALL';
+  let picks = new Set();   // 통과/합격 경로
+  let rejects = new Set(); // 탈락 경로
+  let refs = new Set();    // ⭐ 기준 얼굴 고정 경로 (우리 캐 정확한 데포르메 앵커)
+  let charDeforms = {};    // {캐릭터명: 'm_mid'|'m_young'|...}
+  let cutoffScore = 55;    // 세트 모드 커트라인 일괄 컷 점수
+  let lastFiltered = [];   // 현재 필터링된 전체 항목 (Shift+클릭 범위 지정 & 무한 스크롤용)
+  let lastClickedIdx = -1; // Shift+클릭 시작 인덱스
+  let renderedCount = 0;   // 현재 DOM에 그려진 카드 수 (120장씩 점진 렌더)
+  let gridObs = null;      // 무한 스크롤 Observer
+  const PAGE_SIZE = 120;
+
+  const BUCKET_SHORT = {
+    auto: '자동', m_mid: '남·중년', m_young: '남·청년', m_teen: '남·청소년', m_boy: '남·소년',
+    f_mid: '여·중년', f_young: '여·청년', f_teen: '여·청소년', f_girl: '여·소녀',
+  };
+
+  function init(st) {
+    charDeforms = Object.assign({}, st.char_deforms || {});
+    renderProfilePill(st.cull);
+
+    $$('#cullModeSeg button').forEach(b => {
+      b.onclick = () => {
+        mode = b.dataset.mode;
+        $$('#cullModeSeg button').forEach(x => x.classList.toggle('active', x === b));
+        if (data && data.mode !== mode) {
+          // 이미 파일이 있으면 새 모드로 재분석 유도
+          toast(mode === 'group' ? '같은 장면 후보 비교 모드 — [내 안목으로 분석]을 눌러주세요' : '세트 수준 이하 솎아내기 모드 — [내 안목으로 분석]을 눌러주세요');
+        }
+      };
+    });
+
+    $('#cullFaceZoom').onchange = () => renderView();
+    $('#cullDeform').onchange = () => { if (data) runAnalyze(); };
+    $('#btnCullRun').onclick = runAnalyze;
+    $('#btnCullStop').onclick = () => api('cull_cancel');
+
+    $('#btnCullRebuild').onclick = async () => {
+      const ok = await ask('안목 프로필 재학습', '7~12월 이미지\\업로드용 폴더 전체에서 얼굴을 다시 추출해 안목 기준을 갱신할까요?\n(약 3~5분 소요됩니다)', { okText: '재학습 시작' });
+      if (!ok) return;
+      showRunModal('7~12월 업로드용 안목 학습 중…');
+      window.onCullProfileProgress = p => {
+        const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+        $('#runFill').style.width = pct + '%';
+        $('#runCur').textContent = `인물 얼굴 ${p.kept}장 추출됨 (${p.elapsed}초)`;
+        $('#runStat').textContent = `${p.done} / ${p.total}`;
+      };
+      window.onCullProfileDone = r => {
+        $('#runScrim').classList.remove('show');
+        if (r.ok) {
+          renderProfilePill(r.status);
+          toast(`안목 프로필 갱신 완료! (${r.stats.kept}장 학습)`, 'good');
+        } else {
+          toast('학습 실패: ' + r.error, 'bad');
+        }
+      };
+      const r = await api('cull_rebuild_profile');
+      if (!r.ok) { $('#runScrim').classList.remove('show'); toast(r.why, 'bad'); }
+    };
+
+    $('#btnCullToRetouch').onclick = async () => {
+      const kept = [...picks];
+      const bad = [...rejects];
+      if (!kept.length && !bad.length) return;
+      const r = await api('cull_pass_to_retouch', kept, bad);
+      APP.sources = r.sources;
+      APP.excluded = new Set(await api('set_excluded', [...APP.excluded, ...bad].filter(p => !picks.has(p))));
+      await refreshFiles();
+      toast(`합격 ${kept.length}장을 보정 탭으로 넘겼어요 (탈락 ${bad.length}장 제외)`, 'good');
+      switchTab('retouch');
+    };
+
+    $('#btnCullMoveBad').onclick = async () => {
+      const bad = [...rejects];
+      if (!bad.length) { toast('탈락 표시된 파일이 없어요'); return; }
+      const ok = await ask('탈락 파일 이동', `탈락 표시된 ${bad.length}장을 각 폴더의 '_탈락' 폴더로 옮길까요?\n(실행취소로 언제든 되돌릴 수 있어요)`, { okText: `${bad.length}장 이동` });
+      if (!ok) return;
+      const r = await api('cull_move_rejected', bad);
+      APP.sources = r.sources;
+      $('#btnCullUndoMove').classList.toggle('hidden', !r.can_undo);
+      bad.forEach(p => rejects.delete(p));
+      // 화면에서도 제거
+      if (data) {
+        const movedSet = new Set(bad);
+        if (data.mode === 'group') {
+          data.groups.forEach(g => { g.items = g.items.filter(it => !movedSet.has(it.path)); g.count = g.items.length; });
+          data.groups = data.groups.filter(g => g.count > 0);
+        } else {
+          data.items = data.items.filter(it => !movedSet.has(it.path));
+        }
+        renderView();
+      }
+      await refreshFiles();
+      toast(`${r.moved}장을 _탈락 폴더로 옮겼어요`, 'good');
+    };
+
+    $('#btnCullUndoMove').onclick = async () => {
+      const r = await api('cull_undo_move');
+      if (!r.ok) { toast(r.why, 'bad'); return; }
+      APP.sources = r.sources;
+      $('#btnCullUndoMove').classList.toggle('hidden', !r.can_undo);
+      await refreshFiles();
+      toast(`${r.restored}장을 원래 폴더로 되돌렸어요`, 'good');
+    };
+
+    $('#btnCullExportTxt').onclick = async () => {
+      const badItems = getBadItems();
+      if (!badItems.length) { toast('탈락·수준 이하 항목이 없어요'); return; }
+      const r = await api('cull_export_reroll', badItems);
+      if (r.ok) {
+        toast(`재생성 목록 저장 완료 (${badItems.length}장)`, 'good');
+        api('open_folder', r.dir);
+      }
+    };
+  }
+
+  const SVG_STAR = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4-2.9-2.8 4-.6L8 2.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
+  const SVG_WAND = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 13l7-7 2 2-7 7H3v-2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M11.5 2v2.4M10.3 3.2h2.4M4.5 3.5v2M3.5 4.5h2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>';
+
+  function renderProfilePill(st) {
+    const el = $('#cullProfilePill');
+    if (!st || !st.profile_ok) {
+      el.innerHTML = `<span class="dot off"></span><span>안목 프로필 없음</span>`;
+      return;
+    }
+    const fb = st.feedback || { good: 0, bad: 0 };
+    const bks = (st.profile && st.profile.buckets) || {};
+    const tip = Object.entries(bks).filter(([, n]) => n > 0).map(([k, n]) => `${BUCKET_SHORT[k] || k} ${n}장`).join(' · ');
+    el.title = tip ? `나이대별 학습 풀: ${tip}` : '';
+    el.innerHTML = `<span class="dot"></span><span>안목 <strong>${st.profile.count.toLocaleString()}</strong>장 · 합격 ${fb.good} / 탈락 ${fb.bad}</span>`;
+  }
+
+  async function refreshCharBar() {
+    const bar = $('#cullCharBar');
+    if (!bar) return;
+    const list = await api('cull_detect_chars');
+    if (!list || !list.length) { bar.classList.add('hidden'); return; }
+    bar.classList.remove('hidden');
+    bar.innerHTML = '<span class="muted" style="font-weight:600;">캐릭터별 나이대</span>';
+    const optsHtml = Object.entries(BUCKET_SHORT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+    list.slice(0, 14).forEach(info => {
+      const wrap = document.createElement('span');
+      wrap.className = 'char-pill';
+      const curVal = (charDeforms[info.char] && charDeforms[info.char] !== 'auto') ? charDeforms[info.char] : (info.effective || 'auto');
+      const autoHint = (info.saved === 'auto' && info.inferred !== 'auto') ? ' (자동추론)' : '';
+      wrap.innerHTML = `<strong>${info.char}</strong><span class="muted">${info.count}</span><select title="${info.char} 데포르메 기준${autoHint}">${optsHtml}</select>`;
+      const sel = wrap.querySelector('select');
+      sel.value = curVal;
+      sel.onchange = async () => {
+        const v = sel.value;
+        charDeforms[info.char] = v;
+        await api('cull_set_char_deform', info.char, v);
+        toast(`${info.char} → ${BUCKET_SHORT[v]} 설정 저장됨`, 'good');
+        if (data) runAnalyze();
+      };
+      bar.appendChild(wrap);
+    });
+  }
+
+  async function runAnalyze() {
+    const useAes = $('#cullUseAes').checked;
+    const deformPreset = $('#cullDeform') ? $('#cullDeform').value : 'auto';
+    const r = await api('cull_analyze', mode, useAes, null, deformPreset, [...refs], charDeforms);
+    if (!r.ok) { toast(r.why || '분석 시작 실패', 'bad'); return; }
+    $('#btnCullRun').disabled = true;
+    $('#btnCullStop').classList.remove('hidden');
+    $('#cullEmpty').classList.remove('hidden');
+    $('#cullGrid').classList.add('hidden');
+    $('#cullEmpty').innerHTML = `
+      <div class="empty-drop-inner">
+        <div class="spin-dot accent" style="width:28px;height:28px;border-width:3px;margin-bottom:14px;"></div>
+        <h2 id="cullProgTxt">얼굴 분석 중… 0 / ${r.total}</h2>
+        <p id="cullProgFile">색감을 제거하고 얼굴 구조·눈매·데포르메·안목 일치도를 계산하고 있습니다.</p>
+      </div>
+    `;
+  }
+
+  window.onCullProgress = p => {
+    const t = $('#cullProgTxt'), f = $('#cullProgFile');
+    if (t) t.textContent = `얼굴 분석 중… ${p.done} / ${p.total} (${Math.round(p.done / Math.max(p.total, 1) * 100)}%)`;
+    if (f) f.textContent = p.name || '';
+  };
+
+  window.onCullDone = res => {
+    $('#btnCullRun').disabled = false;
+    $('#btnCullStop').classList.add('hidden');
+    if (res.error) {
+      toast('분석 오류: ' + res.error, 'bad');
+      return;
+    }
+    data = res;
+    picks.clear();
+    rejects.clear();
+    curGroupIdx = 0;
+    setFilter = 'all';
+    setChar = 'ALL';
+
+    // 초기 자동 추천 세팅
+    if (res.mode === 'group') {
+      res.groups.forEach(g => {
+        if (!g.items.length) return;
+        // 다중 후보 그룹은 1위를 기본 추천(확정 전)하되, 이미 유저가 피드백 남긴 건 반영
+        g.items.forEach(it => {
+          if (it.user_label === 'good') picks.add(it.path);
+          else if (it.user_label === 'bad') rejects.add(it.path);
+        });
+      });
+    } else {
+      res.items.forEach(it => {
+        if (it.user_label === 'bad' || (!it.user_label && it.tier === 'bad')) rejects.add(it.path);
+        else if (it.user_label === 'good' || (!it.user_label && it.tier === 'good')) picks.add(it.path);
+      });
+    }
+    if (res.feedback) {
+      api('cull_status').then(renderProfilePill);
+    }
+    renderView();
+    toast(`${res.total}장 얼굴 분석 완료!`, 'good');
+  };
+
+  function getBadItems() {
+    if (!data) return [];
+    const out = [];
+    if (data.mode === 'group') {
+      data.groups.forEach(g => g.items.forEach(it => { if (rejects.has(it.path)) out.push(it); }));
+    } else {
+      data.items.forEach(it => { if (rejects.has(it.path) || it.tier === 'bad') out.push(it); });
+    }
+    return out;
+  }
+
+  function updateFooter() {
+    const nP = picks.size, nR = rejects.size;
+    $('#cullSummary').innerHTML = data
+      ? `합격 <strong style="color:var(--good-tx)">${nP.toLocaleString()}장</strong> · 탈락 <strong style="color:var(--bad-tx)">${nR.toLocaleString()}장</strong> <span class="muted">(Shift+클릭: 범위 일괄 선택 · 커트라인으로 한 번에 컷 가능)</span>`
+      : '분석 전입니다.';
+    $('#btnCullToRetouch').disabled = (nP === 0 && nR === 0);
+    $('#btnCullMoveBad').disabled = (nR === 0);
+    $('#btnCullExportTxt').disabled = getBadItems().length === 0;
+  }
+
+  function renderView() {
+    if (!data) return;
+    $('#cullEmpty').classList.add('hidden');
+    $('#cullSubbar').classList.remove('hidden');
+    $('#cullGrid').classList.remove('hidden');
+
+    if (data.mode === 'group') renderGroupMode();
+    else renderSetMode();
+    updateFooter();
+  }
+
+  /* 갈래 1: 같은 장면 후보끼리 비교 */
+  function renderGroupMode() {
+    const rail = $('#cullGroupRail');
+    rail.classList.remove('hidden');
+    const groups = data.groups || [];
+    if (!groups.length) {
+      $('#cullGrid').innerHTML = '<div class="muted">표시할 그룹이 없어요.</div>';
+      return;
+    }
+    if (curGroupIdx >= groups.length) curGroupIdx = 0;
+
+    // 왼쪽 그룹 레일
+    rail.innerHTML = '';
+    let doneN = 0;
+    groups.forEach((g, idx) => {
+      const hasPick = g.items.some(it => picks.has(it.path));
+      if (hasPick) doneN++;
+      const el = document.createElement('div');
+      el.className = 'cg-item' + (idx === curGroupIdx ? ' active' : '') + (hasPick ? ' done' : '');
+      el.innerHTML = `
+        <div class="cg-name" title="${g.key}">${g.key}</div>
+        <div class="cg-meta"><span>${g.count}장 · 1위 ${g.best_score}점</span><span>${hasPick ? '✓ 픽됨' : ''}</span></div>
+      `;
+      el.onclick = () => { curGroupIdx = idx; renderGroupMode(); };
+      rail.appendChild(el);
+    });
+
+    const g = groups[curGroupIdx];
+    $('#cullSubLeft').innerHTML = `
+      <strong>${g.key}</strong>
+      <span class="muted">(${curGroupIdx + 1} / ${groups.length} 그룹 · 확정 ${doneN}/${groups.length})</span>
+    `;
+    $('#cullSubRight').innerHTML = `
+      <button class="btn btn-sm" id="cgAutoAll" title="모든 그룹의 AI 1위를 일괄 합격 처리">전체 1위 자동 픽</button>
+      <button class="btn btn-sm" id="cgPrev">이전</button>
+      <button class="btn btn-sm" id="cgNext">다음</button>
+    `;
+    $('#cgPrev').onclick = () => { curGroupIdx = (curGroupIdx - 1 + groups.length) % groups.length; renderGroupMode(); };
+    $('#cgNext').onclick = () => { curGroupIdx = (curGroupIdx + 1) % groups.length; renderGroupMode(); };
+    $('#cgAutoAll').onclick = () => {
+      groups.forEach(gr => {
+        if (!gr.items.length) return;
+        picks.add(gr.items[0].path);
+        rejects.delete(gr.items[0].path);
+        gr.items.slice(1).forEach(it => { rejects.add(it.path); picks.delete(it.path); });
+      });
+      renderGroupMode();
+      updateFooter();
+      toast(`전체 ${groups.length}개 그룹의 1위를 일괄 선택했어요`, 'good');
+    };
+
+    const faceZoom = $('#cullFaceZoom').checked;
+    const grid = $('#cullGrid');
+    grid.innerHTML = '';
+    g.items.forEach((it, idx) => {
+      grid.appendChild(makeCard(it, {
+        isGroup: true,
+        keyHint: idx < 9 ? (idx + 1) : null,
+        faceZoom,
+        onPickOnly: () => pickOneInGroup(g, it.path),
+      }));
+    });
+  }
+
+  async function pickOneInGroup(g, winPath) {
+    picks.add(winPath); rejects.delete(winPath);
+    g.items.forEach(it => {
+      if (it.path !== winPath) { rejects.add(it.path); picks.delete(it.path); }
+    });
+    // 1위 픽을 긍정 피드백으로 가볍게 학습 (선택)
+    api('cull_feedback', winPath, 'good').then(r => { if (r.ok) api('cull_status').then(renderProfilePill); });
+    // 자동으로 다음 미확정 그룹으로 이동
+    const groups = data.groups || [];
+    if (curGroupIdx + 1 < groups.length) curGroupIdx++;
+    renderGroupMode();
+    updateFooter();
+  }
+
+  /* 갈래 2: 캐릭터 세트 전체에서 수준 이하 솎아내기 (원클릭 일괄 탈락/합격 + 커트라인 슬라이더 + Shift 범위 선택 + 120장 무한 스크롤) */
+  function renderSetMode() {
+    $('#cullGroupRail').classList.add('hidden');
+    if (gridObs) { gridObs.disconnect(); gridObs = null; }
+    const items = data.items || [];
+    const chars = data.chars || [];
+
+    const filtered = items.filter(it => {
+      if (setChar !== 'ALL' && it.char !== setChar) return false;
+      if (setFilter === 'bad') return it.tier === 'bad' || rejects.has(it.path);
+      if (setFilter === 'warn') return it.tier === 'warn';
+      if (setFilter === 'good') return it.tier === 'good' && !rejects.has(it.path);
+      return true;
+    });
+    lastFiltered = filtered;
+    lastClickedIdx = -1;
+
+    const nBad = items.filter(it => it.tier === 'bad').length;
+    const nWarn = items.filter(it => it.tier === 'warn').length;
+    const nGood = items.filter(it => it.tier === 'good').length;
+
+    $('#cullSubLeft').innerHTML = `
+      <div class="seg" id="setFiltSeg">
+        <button class="${setFilter === 'all' ? 'active' : ''}" data-f="all">전체 (${items.length.toLocaleString()})</button>
+        <button class="${setFilter === 'bad' ? 'active' : ''}" data-f="bad"><span class="sdot bad" style="margin-right:4px;vertical-align:middle;"></span>수준 이하 (${nBad.toLocaleString()})</button>
+        <button class="${setFilter === 'warn' ? 'active' : ''}" data-f="warn"><span class="sdot warn" style="margin-right:4px;vertical-align:middle;"></span>애매함 (${nWarn.toLocaleString()})</button>
+        <button class="${setFilter === 'good' ? 'active' : ''}" data-f="good"><span class="sdot good" style="margin-right:4px;vertical-align:middle;"></span>통과 (${nGood.toLocaleString()})</button>
+      </div>
+      <div class="row" style="gap:5px;margin-left:4px;">
+        <button class="btn btn-bad btn-sm" id="btnBulkReject" title="현재 필터에 보이는 ${filtered.length.toLocaleString()}장을 한 번에 모두 탈락 처리">이 목록 전체 탈락 (${filtered.length.toLocaleString()})</button>
+        <button class="btn btn-good btn-sm" id="btnBulkApprove" title="현재 필터에 보이는 ${filtered.length.toLocaleString()}장을 한 번에 모두 합격 처리">전체 합격</button>
+      </div>
+    `;
+    $$('#setFiltSeg button').forEach(b => { b.onclick = () => { setFilter = b.dataset.f; renderSetMode(); }; });
+
+    $('#btnBulkReject').onclick = () => {
+      if (!filtered.length) return;
+      filtered.forEach(it => { rejects.add(it.path); picks.delete(it.path); });
+      syncRenderedCardStates();
+      updateFooter();
+      toast(`현재 목록 ${filtered.length.toLocaleString()}장을 한 번에 탈락 처리했어요`, 'good');
+    };
+    $('#btnBulkApprove').onclick = () => {
+      if (!filtered.length) return;
+      filtered.forEach(it => { picks.add(it.path); rejects.delete(it.path); });
+      syncRenderedCardStates();
+      updateFooter();
+      toast(`현재 목록 ${filtered.length.toLocaleString()}장을 한 번에 합격 처리했어요`, 'good');
+    };
+
+    const charOpts = ['<option value="ALL">모든 캐릭터</option>']
+      .concat(chars.map(c => `<option value="${c.char}" ${setChar === c.char ? 'selected' : ''}>${c.char} (${c.total}장 · 평균 ${c.median}점 · 하위 ${c.bad})</option>`))
+      .join('');
+    const underCut = filtered.filter(it => it.score < cutoffScore).length;
+    $('#cullSubRight').innerHTML = `
+      <div class="row" style="gap:6px;background:var(--grp);padding:2px 8px;border-radius:8px;" title="이 점수 미만은 일괄 탈락, 이상은 일괄 합격으로 한 번에 나눕니다">
+        <span class="muted">커트라인</span>
+        <input type="range" class="compact" id="setCutRange" min="20" max="90" step="1" value="${cutoffScore}" style="width:92px;">
+        <strong id="setCutVal" style="font-size:11.5px;min-width:34px;font-variant-numeric:tabular-nums;">${cutoffScore}점</strong>
+        <button class="btn btn-primary btn-sm" id="btnApplyCut">미만 ${underCut.toLocaleString()}장 컷</button>
+      </div>
+      <select id="setCharSel">${charOpts}</select>
+    `;
+    const cutRng = $('#setCutRange');
+    if (window.syncRangeFill) window.syncRangeFill(cutRng);
+    cutRng.oninput = () => {
+      cutoffScore = parseInt(cutRng.value, 10);
+      $('#setCutVal').textContent = `${cutoffScore}점`;
+      const nUnder = filtered.filter(it => it.score < cutoffScore).length;
+      $('#btnApplyCut').textContent = `미만 ${nUnder.toLocaleString()}장 컷`;
+    };
+    $('#btnApplyCut').onclick = () => {
+      if (!filtered.length) return;
+      let nRej = 0, nOk = 0;
+      filtered.forEach(it => {
+        if (it.score < cutoffScore) { rejects.add(it.path); picks.delete(it.path); nRej++; }
+        else { picks.add(it.path); rejects.delete(it.path); nOk++; }
+      });
+      syncRenderedCardStates();
+      updateFooter();
+      toast(`${cutoffScore}점 기준: ${nRej.toLocaleString()}장 탈락 / ${nOk.toLocaleString()}장 합격 적용!`, 'good');
+    };
+    $('#setCharSel').onchange = e => { setChar = e.target.value; renderSetMode(); };
+
+    const grid = $('#cullGrid');
+    grid.innerHTML = '';
+    renderedCount = 0;
+    appendNextPage();
+  }
+
+  function appendNextPage() {
+    const grid = $('#cullGrid');
+    const faceZoom = $('#cullFaceZoom').checked;
+    const oldSent = $('#cullMoreSentinel');
+    if (oldSent) oldSent.remove();
+
+    const end = Math.min(lastFiltered.length, renderedCount + PAGE_SIZE);
+    const frag = document.createDocumentFragment();
+    for (let i = renderedCount; i < end; i++) {
+      frag.appendChild(makeCard(lastFiltered[i], { isGroup: false, faceZoom, listIdx: i }));
+    }
+    grid.appendChild(frag);
+    renderedCount = end;
+
+    if (renderedCount < lastFiltered.length) {
+      const sent = document.createElement('div');
+      sent.id = 'cullMoreSentinel';
+      sent.style.cssText = 'grid-column:1 / -1;display:flex;justify-content:center;padding:14px;';
+      sent.innerHTML = `<button class="btn btn-sm" id="btnCullMore">더 보기 (${renderedCount.toLocaleString()} / ${lastFiltered.length.toLocaleString()}장)</button>`;
+      sent.querySelector('button').onclick = appendNextPage;
+      grid.appendChild(sent);
+      if (!gridObs) {
+        gridObs = new IntersectionObserver(entries => {
+          if (entries.some(e => e.isIntersecting)) appendNextPage();
+        }, { root: $('#cullGridWrap'), rootMargin: '420px' });
+      }
+      gridObs.observe(sent);
+    }
+  }
+
+  function syncCardVisual(card, path, tier, isGroup) {
+    const isPicked = picks.has(path);
+    const isRej = rejects.has(path);
+    let cls = 'cull-card';
+    if (isPicked) cls += ' picked';
+    else if (isRej) cls += ' rejected';
+    else if (!isGroup && tier === 'bad') cls += ' tier-bad';
+    else if (!isGroup && tier === 'warn') cls += ' tier-warn';
+    card.className = cls;
+
+    const bGood = card.querySelector('[data-act="good"]');
+    if (bGood) bGood.className = `btn ${isPicked ? 'btn-good' : ''} btn-sm`;
+    const bPick = card.querySelector('[data-act="pick"]');
+    if (bPick) {
+      bPick.className = `btn ${isPicked ? 'btn-good' : 'btn-primary'} btn-sm`;
+      bPick.textContent = isPicked ? '선택됨' : '선택';
+    }
+    const bBad = card.querySelector('[data-act="bad"]');
+    if (bBad) bBad.className = `btn ${isRej ? 'btn-bad' : ''} btn-sm`;
+  }
+
+  function syncRenderedCardStates() {
+    const isGroup = data && data.mode === 'group';
+    $$('#cullGrid .cull-card').forEach(card => {
+      syncCardVisual(card, card.dataset.path, card.dataset.tier, isGroup);
+    });
+  }
+
+  function makeCard(it, { isGroup, keyHint = null, faceZoom = true, onPickOnly = null, listIdx = -1 }) {
+    const isPicked = picks.has(it.path);
+    const isRej = rejects.has(it.path);
+    const card = document.createElement('div');
+    card.dataset.path = it.path;
+    card.dataset.tier = it.tier || '';
+    let cls = 'cull-card';
+    if (isPicked) cls += ' picked';
+    else if (isRej) cls += ' rejected';
+    else if (!isGroup && it.tier === 'bad') cls += ' tier-bad';
+    else if (!isGroup && it.tier === 'warn') cls += ' tier-warn';
+    card.className = cls;
+
+    let badgeTxt = '', badgeCls = '';
+    if (isGroup) {
+      badgeTxt = `${it.rank}위` + (keyHint ? ` · ${keyHint}` : '');
+      badgeCls = it.rank === 1 ? 'top1' : '';
+    } else {
+      badgeTxt = it.tier === 'bad' ? '수준 이하' : (it.tier === 'warn' ? '확인' : '통과');
+      badgeCls = it.tier;
+    }
+
+    const imgUrl = faceZoom ? (it.face_url || it.thumb_url) : (it.thumb_url || it.face_url);
+    const subParts = [];
+    if (it.deform_used && it.deform_used !== 'auto' && BUCKET_SHORT[it.deform_used]) subParts.push(BUCKET_SHORT[it.deform_used]);
+    subParts.push(`안목 ${it.taste}`, `눈 ${it.eye_score}`);
+    if (it.deform && it.deform.maturity != null) subParts.push(`성숙 ${Math.round(it.deform.maturity)}`);
+    if (it.consistency != null) subParts.push(`일관 ${it.consistency}`);
+    if (it.aes_score != null) subParts.push(`미학 ${it.aes_score}`);
+    const isRef = refs.has(it.path);
+
+    const tagsHtml = (it.reasons || []).map(r => {
+      const c = r.startsWith('⚠') ? 'bad' : (r.startsWith('✓') || r.startsWith('★') ? 'good' : '');
+      const clean = r.replace(/^[⚠✓★]\s*/, '');
+      return `<span class="ctag ${c}">${clean}</span>`;
+    }).join('');
+
+    card.innerHTML = `
+      <div class="cull-img-box ${faceZoom ? '' : 'full-mode'}">
+        <img src="${imgUrl}" loading="lazy" alt="">
+        <span class="cull-rank-badge ${badgeCls}">${badgeTxt}</span>
+        <span class="cull-score-pill">${it.score}점</span>
+      </div>
+      <div class="cull-card-body">
+        <div class="cull-fname" title="${it.name}">${it.name}</div>
+        <div class="cull-subscores">${subParts.join(' · ')}</div>
+        <div class="cull-tags">${tagsHtml}</div>
+        <div class="cull-card-acts">
+          ${isGroup ? `<button class="btn ${isPicked ? 'btn-good' : 'btn-primary'} btn-sm" data-act="pick">${isPicked ? '선택됨' : '선택'}</button>`
+                    : `<button class="btn ${isPicked ? 'btn-good' : ''} btn-sm" data-act="good" title="합격 (Shift+클릭: 범위 일괄 합격)">합격</button>`}
+          <button class="btn ${isRej ? 'btn-bad' : ''} btn-sm" data-act="bad" title="탈락 (Shift+클릭: 범위 일괄 탈락)">탈락</button>
+          <button class="iconbtn ${isRef ? 'active' : ''}" data-act="ref" title="이 얼굴을 캐릭터 기준 데포르메로 고정하고 재비교">${SVG_STAR}</button>
+          <button class="iconbtn" data-act="nai" title="NAI 찐빠보정으로 바로 수정">${SVG_WAND}</button>
+        </div>
+      </div>
+    `;
+
+    card.querySelector('.cull-img-box').onclick = () => openLightbox({ ...it, _fromCull: true });
+    const bPick = card.querySelector('[data-act="pick"]');
+    if (bPick && onPickOnly) bPick.onclick = onPickOnly;
+    const bGood = card.querySelector('[data-act="good"]');
+    if (bGood) bGood.onclick = e => markItem(it.path, 'good', e.shiftKey ? listIdx : -1, listIdx);
+    card.querySelector('[data-act="bad"]').onclick = e => markItem(it.path, 'bad', e.shiftKey ? listIdx : -1, listIdx);
+    card.querySelector('[data-act="ref"]').onclick = () => {
+      if (refs.has(it.path)) { refs.delete(it.path); toast('기준 얼굴 고정 해제 (재계산 중…)'); }
+      else { refs.add(it.path); toast('기준 얼굴로 고정했어요. 이 데포르메 기준으로 다시 비교합니다.', 'good'); }
+      runAnalyze();
+    };
+    card.querySelector('[data-act="nai"]').onclick = () => jumpToNai(it.path);
+    return card;
+  }
+
+  async function markItem(path, label, shiftToIdx = -1, clickedIdx = -1) {
+    if (shiftToIdx >= 0 && lastClickedIdx >= 0 && lastFiltered.length) {
+      const a = Math.min(lastClickedIdx, shiftToIdx);
+      const b = Math.max(lastClickedIdx, shiftToIdx);
+      for (let i = a; i <= b; i++) {
+        const p = lastFiltered[i].path;
+        if (label === 'good') { picks.add(p); rejects.delete(p); }
+        else if (label === 'bad') { rejects.add(p); picks.delete(p); }
+      }
+      lastClickedIdx = shiftToIdx;
+      syncRenderedCardStates();
+      updateFooter();
+      toast(`${b - a + 1}장을 한 번에 ${label === 'bad' ? '탈락' : '합격'} 처리했어요`, 'good');
+      return;
+    }
+    if (clickedIdx >= 0) lastClickedIdx = clickedIdx;
+    if (label === 'good') { picks.add(path); rejects.delete(path); }
+    else if (label === 'bad') { rejects.add(path); picks.delete(path); }
+    // 2,400장 DOM 전체 재생성 대신 해당 카드 상태만 0.1ms로 즉시 갱신!
+    syncRenderedCardStates();
+    updateFooter();
+    const r = await api('cull_feedback', path, label);
+    if (r.ok) api('cull_status').then(renderProfilePill);
+  }
+
+  function onKeyDown(e) {
+    if (!data || data.mode !== 'group') return;
+    const groups = data.groups || [];
+    if (!groups.length) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); curGroupIdx = (curGroupIdx + 1) % groups.length; renderGroupMode(); return; }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); curGroupIdx = (curGroupIdx - 1 + groups.length) % groups.length; renderGroupMode(); return; }
+    if (e.key >= '1' && e.key <= '9') {
+      const idx = parseInt(e.key, 10) - 1;
+      const g = groups[curGroupIdx];
+      if (g && g.items[idx]) { e.preventDefault(); pickOneInGroup(g, g.items[idx].path); }
+    }
+  }
+
+  return { init, onEnter: refreshCharBar, onFilesChanged: refreshCharBar, markItem, onKeyDown };
+})();

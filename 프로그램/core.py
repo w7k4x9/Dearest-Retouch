@@ -33,7 +33,7 @@ def _trace(line):
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, 'models', 'upscale_x4.onnx')
 EXTS = ('.webp', '.png', '.jpg', '.jpeg')
-SKIP_DIRS = {'이전'}
+SKIP_DIRS = {'이전', '_탈락'}
 
 # ------------------------------------------------------------------ 프리셋
 # tint: 중간~밝은 톤에 얹는 색 (Lab 색상각, 세기)  /  shadow: 그림자에만 얹는 색
@@ -75,6 +75,15 @@ PRESETS.update({
     # 저채도 블루그레이: 채도를 빼고 대비 조금, 검정은 살짝 띄워서 너무 까맣지 않게, 거친 입자와 어두운 가장자리
     '저채도 블루그레이': dict(LAV, wash=0.22, wash_hue=290.0, glow=0.22, sat=0.78, strong=0.7, contrast=1.06, bright=-0.06,
                    matte=0.02, grain=0.25, vignette=0.3),
+    # 싱그러운 캠퍼스: 맑은 햇살 대각선 빛 + 투명한 하늘빛 그림자 + 얇은 공기감 흐림 + 생기 있는 채도
+    '싱그러운 캠퍼스': dict(
+        PRESETS['보정 없음'],
+        sat=1.06, strong=0.85, contrast=1.03, matte=0.012, hi_roll=0.015, bright=0.05,
+        tint_hue=190.0, tint_amt=2.2, shadow_hue=235.0, shadow_amt=2.4,
+        wash=0.06, wash_hue=215.0, soft=0.05,
+        glow=0.22, glow_hue=88.0, glow_chroma=10.5, glow_dir=45.0,
+        bloom=0.08, vignette=0.0, grain=0.0, mix=1.0,
+    ),
 })
 PARAM_KEYS = list(PRESETS['블루 뉴트럴'].keys())
 
@@ -174,8 +183,9 @@ def _layers(rgb, wash, hue, soft, glow, ghue=295.0, gchroma=12.4, gdir=45.0):
         sl = np.where(c <= 0.5, b - (1 - 2 * c) * b * (1 - b), b + (2 * c - 1) * (d - b))
         out = b + (sl - b) * wash
     if glow > 1e-6:
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        u, v = xx / max(w - 1, 1) - 0.5, yy / max(h - 1, 1) - 0.5
+        yy, xx = np.ogrid[0:h, 0:w]
+        u = xx.astype(np.float32) / max(w - 1, 1) - 0.5
+        v = yy.astype(np.float32) / max(h - 1, 1) - 0.5
         t = math.radians(gdir)          # 빛이 오는 쪽: 0°=왼쪽, 45°=왼쪽 위, 90°=위, 180°=오른쪽
         dx, dy = math.cos(t), math.sin(t)
         span = 0.5 * (abs(dx) + abs(dy)) + 1e-6
