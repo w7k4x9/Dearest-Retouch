@@ -43,6 +43,14 @@ def _load_settings():
         return {}
 
 
+def _ai_ok():
+    try:
+        import ai
+        return ai.available()
+    except Exception:
+        return False
+
+
 class Api:
     def __init__(self):
         self._win = None
@@ -65,6 +73,11 @@ class Api:
                 self._gpu_notice = '지난번에 그래픽카드로 작업하다 프로그램이 꺼져서, 그래픽카드 대신 CPU 로 바꿨어요. 조금 느리지만 안 꺼져요.'
             gpu.unmark()
         gpu.USE = bool(self._settings.get('use_gpu', True))
+        try:                        # 1.9.9 눈·머리카락 AI 모델이 없으면 뒤에서 받아 둠 (약 230MB, 처음 한 번)
+            import ai
+            ai.ensure_models(background=True)
+        except Exception:
+            pass
         # 1.5.5: 프리셋이 얼굴·몸·배경 설정까지 기억하게 됨 → 지금 쓰던 프리셋에 지금 얼굴·몸 설정을 한 번 이어 붙임
         if 'preset_fx' not in self._settings:
             last = self._settings.get('last') or {}
@@ -116,7 +129,7 @@ class Api:
             data = dict(data); data['d'] = {k: float(v) for k, v in (data.get('d') or {}).items() if abs(float(v or 0)) > 1e-6}
             if not data['d']:
                 data.pop('d')
-        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh', 'eyes', 'd')):
+        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh', 'eyes', 'hair_pts', 'd')):
             d[path] = data
         else:
             d.pop(path, None)
@@ -529,26 +542,34 @@ class Api:
                         if prof and ((prof.get('hair') or {}).get('on') or (prof.get('eyes') or {}).get('on') or has_cloth):
                             if 'L' not in c:
                                 c['L'] = face.landmarks(c['im'])
-                            # 이 장에서 직접 잡은 눈 (화면 너비 기준 0..1 → 픽셀)
+                            # 이 장에서 직접 잡은 눈·머리 점 (화면 너비 기준 0..1 → 픽셀)
                             wpx = float(c['rgb'].shape[1])
                             e_fix = [[float(v) * wpx for v in e[:3]] for e in (per.get('eyes') or []) if e] or None
+                            h_pts = [(float(p[0]) * wpx, float(p[1]) * wpx, int(p[2])) for p in (per.get('hair_pts') or []) if p and len(p) >= 3] or None
+                            import ai as _ai
+                            ctx = None
+                            if _ai.available():
+                                if 'ai' not in c_full:
+                                    c_full['ai'] = _ai.Ctx(c_full['rgb'])     # 눈 위치·SAM 은 그림마다 한 번
+                                ctx = c_full['ai']
+                            if ctx is not None and (prof.get('hair') or {}).get('on'):
+                                hh, ww = c['rgb'].shape[:2]
+                                c_full['hair_auto'] = [[x_ / wpx, y_ / wpx, l_] for x_, y_, l_ in _ai.hair_points(ctx.eyes(ww, hh), c['L'], (ww, hh))]
                             if (prof.get('eyes') or {}).get('on'):
-                                eyes_auto = [[x_ / wpx, y_ / wpx, r_ / wpx] for x_, y_, r_ in recolor.eye_guess(c['L'])]
-                            if c['L'] is None and e_fix and (prof.get('eyes') or {}).get('on'):
-                                # 얼굴을 못 찾았어도 직접 잡은 눈은 칠해요
-                                rgb, ms = recolor.apply_profile(rgb, None, prof, None, eyes_fix=e_fix)
-                                if ms:
-                                    color_mask = np.max(np.stack([(m > 0.5).astype(np.float32) for m in ms.values()]), 0)
-                            if c['L'] is not None:
+                                if ctx is not None and ctx.eyes():
+                                    eyes_auto = ctx.circles_n()
+                                elif c['L'] is not None:
+                                    eyes_auto = [[x_ / wpx, y_ / wpx, r_ / wpx] for x_, y_, r_ in recolor.eye_guess(c['L'])]
+                            if c['L'] is not None or ctx is not None or e_fix:
                                 al = None
                                 if ((prof.get('hair') or {}).get('on') or has_cloth) and core.head_available():
                                     import head
                                     if 'alpha' not in c:
                                         c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
                                     al = c['alpha']
-                                elif (prof.get('hair') or {}).get('on'):
+                                elif (prof.get('hair') or {}).get('on') and ctx is None:
                                     prof = dict(prof, hair=dict(prof['hair'], on=False))
-                                rgb, ms = recolor.apply_profile(rgb, c['L'], prof, al, eyes_fix=e_fix)
+                                rgb, ms = recolor.apply_profile(rgb, c['L'], prof, al, eyes_fix=e_fix, ai_ctx=ctx, hair_pts=h_pts)
                                 if ms:
                                     color_mask = np.max(np.stack([(m > 0.5).astype(np.float32) for m in ms.values()]), 0)
                     if fx.get('nose') and core.nose_available():
@@ -673,7 +694,7 @@ class Api:
             if shoulders:
                 wr = float(rgb.shape[1])
                 shn = [[shoulders['l'][0] / wr, shoulders['l'][1] / wr], [shoulders['r'][0] / wr, shoulders['r'][1] / wr]]
-            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast, sh=shn, sh_unsure=bool(shoulders and shoulders.get('unsure')), eyes=eyes_auto)
+            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast, sh=shn, sh_unsure=bool(shoulders and shoulders.get('unsure')), eyes=eyes_auto, hair=c_full.get('hair_auto'), hair_ai=_ai_ok())
         except Exception as e:
             _log_error('미리보기', e)
             return dict(error=str(e))

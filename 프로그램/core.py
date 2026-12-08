@@ -572,29 +572,30 @@ class Engine:
             if prof is not None and pi.get('eyes') and (prof.get('eyes') or {}).get('on'):
                 # 이 장에서 직접 잡은 눈 (그림 너비 기준 0..1 → 픽셀)
                 e_fix = [[float(v) * im.size[0] for v in e[:3]] for e in pi['eyes'] if e] or None
-            if prof is not None and L is None and e_fix:
-                import recolor
+            h_pts = [(float(p[0]) * im.size[0], float(p[1]) * im.size[0], int(p[2])) for p in (pi.get('hair_pts') or []) if p and len(p) >= 3] or None
+            if prof is not None:
+                import recolor, ai as _ai
+                ctx = None
                 rgb0 = np.asarray(im.convert('RGB'), np.float32) / 255.0
-                rgb1, ms = recolor.apply_profile(rgb0, None, prof, None, eyes_fix=e_fix)
-                if ms:
-                    res = Image.fromarray((np.clip(rgb1, 0, 1) * 255 + 0.5).astype(np.uint8))
-                    if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
-                    im = res
-                    with lock: stats['recolored'] += 1
-            if prof is not None and L is not None:
-                import recolor, head as _hd
-                rgb0 = np.asarray(im.convert('RGB'), np.float32) / 255.0
-                need_alpha = ((prof.get('hair') or {}).get('on') or any(cc.get('on', True) for cc in prof.get('clothes') or [])) and head_available()
-                if al is None:
-                    al = _hd.segment((rgb0 * 255 + 0.5).astype(np.uint8)) if need_alpha else None
-                if (prof.get('hair') or {}).get('on') and al is None:
-                    prof = dict(prof, hair=dict(prof['hair'], on=False))
-                rgb1, ms = recolor.apply_profile(rgb0, L, prof, al, eyes_fix=e_fix)
-                if ms:
-                    res = Image.fromarray((np.clip(rgb1, 0, 1) * 255 + 0.5).astype(np.uint8))
-                    if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
-                    im = res
-                    with lock: stats['recolored'] += 1
+                if _ai.available():
+                    try:
+                        ctx = _ai.Ctx(rgb0)       # 애니 눈 찾기 + SAM (1.9.9)
+                    except Exception:
+                        ctx = None             # 실패하면 예전 방식(색 기준)
+                if L is not None or ctx is not None or e_fix:
+                    need_alpha = ((prof.get('hair') or {}).get('on') or any(cc.get('on', True) for cc in prof.get('clothes') or [])) and head_available()
+                    if al is None and need_alpha:
+                        import head as _hd
+                        al = _hd.segment((rgb0 * 255 + 0.5).astype(np.uint8))
+                    pr_ = prof
+                    if (prof.get('hair') or {}).get('on') and al is None and ctx is None:
+                        pr_ = dict(prof, hair=dict(prof['hair'], on=False))
+                    rgb1, ms = recolor.apply_profile(rgb0, L, pr_, al, eyes_fix=e_fix, ai_ctx=ctx, hair_pts=h_pts)
+                    if ms:
+                        res = Image.fromarray((np.clip(rgb1, 0, 1) * 255 + 0.5).astype(np.uint8))
+                        if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
+                        im = res
+                        with lock: stats['recolored'] += 1
             # 깨끗한 배경판: 캐릭터를 통째로 지운 배경을 그림마다 한 번 만들어, 모든 변형이 그 위에 캐릭터만 옮겨 올림
             _plate_on = False
             try:

@@ -38,6 +38,13 @@ echo  머리 줄이기용 AI 모델 받는 중... (약 380MB, 처음 한 번만)
 if not exist "models\anime_seg.onnx" curl.exe -L --fail -o "models\anime_seg.onnx.part" https://huggingface.co/skytnt/anime-seg/resolve/main/isnetis.onnx && move /y "models\anime_seg.onnx.part" "models\anime_seg.onnx" >nul
 if not exist "models\lama.onnx" curl.exe -L --fail -o "models\lama.onnx.part" https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx && move /y "models\lama.onnx.part" "models\lama.onnx" >nul
 if not exist "models\dwpose.onnx" curl.exe -L --fail -o "models\dwpose.onnx.part" https://huggingface.co/yzd-v/DWPose/resolve/main/dw-ll_ucoco_384.onnx && move /y "models\dwpose.onnx.part" "models\dwpose.onnx" >nul
+echo  눈 찾기·머리카락 AI 모델 받는 중... (약 230MB, 처음 한 번만)
+if not exist "models\sam2" mkdir "models\sam2"
+if not exist "models\anime_eye.onnx" curl.exe -L --fail -o "models\anime_eye.onnx.part" https://huggingface.co/deepghs/anime_eye_detection/resolve/main/eye_detect_v1.0_s/model.onnx && move /y "models\anime_eye.onnx.part" "models\anime_eye.onnx" >nul
+if not exist "models\sam2\vision_encoder.onnx" curl.exe -L --fail -o "models\sam2\vision_encoder.onnx.part" https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/main/onnx/vision_encoder.onnx && move /y "models\sam2\vision_encoder.onnx.part" "models\sam2\vision_encoder.onnx" >nul
+if not exist "models\sam2\vision_encoder.onnx_data" curl.exe -L --fail -o "models\sam2\vision_encoder.onnx_data.part" https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/main/onnx/vision_encoder.onnx_data && move /y "models\sam2\vision_encoder.onnx_data.part" "models\sam2\vision_encoder.onnx_data" >nul
+if not exist "models\sam2\prompt_encoder_mask_decoder.onnx" curl.exe -L --fail -o "models\sam2\prompt_encoder_mask_decoder.onnx.part" https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder.onnx && move /y "models\sam2\prompt_encoder_mask_decoder.onnx.part" "models\sam2\prompt_encoder_mask_decoder.onnx" >nul
+if not exist "models\sam2\prompt_encoder_mask_decoder.onnx_data" curl.exe -L --fail -o "models\sam2\prompt_encoder_mask_decoder.onnx_data.part" https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder.onnx_data && move /y "models\sam2\prompt_encoder_mask_decoder.onnx_data.part" "models\sam2\prompt_encoder_mask_decoder.onnx_data" >nul
 if not exist "models\lama.onnx" echo  [주의] 모델을 못 받았어요. 머리 줄이기만 안 되고 나머지는 다 돼요. 나중에 이 파일을 다시 실행하면 돼요.
 echo  바탕화면 바로가기 만드는 중...
 ".venv\Scripts\python.exe" shortcut.py

@@ -364,20 +364,33 @@ def recolor(rgb, mask, target_hex, strength=1.0, src_hue=None, src_tol=30.0, kee
     return rgb * (1 - a) + new * a, m
 
 
-def apply_profile(rgb, L, prof, alpha=None, eyes_fix=None):
+def apply_profile(rgb, L, prof, alpha=None, eyes_fix=None, ai_ctx=None, hair_pts=None):
     """prof: {hair:{on, color, strength, mode('all'|'pick'), src_hue, src_tol, blend}, eyes:{on, color, strength}}
     eyes_fix: 사용자가 이 장에서 직접 잡은 눈 [(cx, cy, r), ...] (픽셀). 얼굴을 못 찾아도(L=None) 눈은 칠해요.
+    ai_ctx: ai.Ctx (1.9.9) — 있으면 눈은 애니 눈 찾기 AI + SAM 으로 홍채만, 머리카락은 SAM 으로 '모양'을 따요.
+            모델이 없거나 못 따낸 곳만 예전 방식(색 기준)으로.
+    hair_pts: 사용자가 찍은 머리 점 [(x, y, 1=머리|0=아님)] (픽셀)
     반환 (rgb, masks dict)"""
     masks = {}
-    if not prof or (L is None and not eyes_fix):
+    use_ai = ai_ctx is not None
+    if not prof or (L is None and not eyes_fix and not use_ai):
         return rgb, masks
+    rgb_src = rgb                    # AI 마스크는 원래 그림으로 따냄
     hp = prof.get('hair') or {}
-    if L is not None and hp.get('on') and hp.get('color'):
+    if hp.get('on') and hp.get('color'):
         src = float(hp['src_hue']) if hp.get('mode') == 'pick' and hp.get('src_hue') is not None else None
-        hm = hair_mask(rgb, L, alpha, src, float(hp.get('src_tol', 30)))
-        rgb, used = recolor(rgb, hm, hp['color'], float(hp.get('strength', 1)), src, float(hp.get('src_tol', 30)),
-                            keep_light=float(hp.get('keep_light', 0.0)), blend=hp.get('blend') or 'shift')
-        masks['hair'] = used
+        hm = None
+        if use_ai:
+            try:
+                hm = ai_ctx.hair(rgb_src, alpha, L, hair_pts)
+            except Exception:
+                hm = None
+        if hm is None and L is not None and alpha is not None:
+            hm = hair_mask(rgb, L, alpha, src, float(hp.get('src_tol', 30)))
+        if hm is not None:
+            rgb, used = recolor(rgb, hm, hp['color'], float(hp.get('strength', 1)), src, float(hp.get('src_tol', 30)),
+                                keep_light=float(hp.get('keep_light', 0.0)), blend=hp.get('blend') or 'shift')
+            masks['hair'] = used
     rules = [c for c in (prof.get('clothes') or []) if c.get('on', True) and c.get('src') and c.get('color')]
     if rules and alpha is not None and L is not None:
         base = rgb.copy()            # 마스크는 전부 원본 색으로 계산 (규칙끼리 서로 영향 X)
@@ -392,19 +405,43 @@ def apply_profile(rgb, L, prof, alpha=None, eyes_fix=None):
             masks['clothes'] = acc
     ep = prof.get('eyes') or {}
     if ep.get('on') and ep.get('color'):
-        if ep.get('odd') and ep.get('color2'):
-            # 오드아이: 눈마다 따로 찾고 따로 칠함 (color = 캐릭터 오른쪽 눈 = 그림 왼쪽, color2 = 캐릭터 왼쪽 눈)
-            used = None
-            for m_, side in eye_mask(rgb, L, odd=True, per_eye=True, fix=eyes_fix):
+        odd = bool(ep.get('odd') and ep.get('color2'))
+        per = None
+        if use_ai:
+            try:
+                per = ai_ctx.iris(rgb_src, eyes_fix)
+            except Exception:
+                per = None
+            if per is not None and not per and L is None:
+                per = None
+        if per:
+            # AI 로 따낸 홍채. 못 따낸 눈만 예전 방식(그 눈 자리 원)으로
+            parts = []
+            for m_, side, (cx, cy, r) in per:
+                if m_ is None:
+                    try:
+                        m_ = eye_mask(rgb_src, None, fix=[(cx, cy, max(r, 3.0))])
+                    except Exception:
+                        m_ = None
+                if m_ is not None:
+                    parts.append((m_, side))
+        elif L is not None or eyes_fix:
+            parts = eye_mask(rgb, L, odd=True, per_eye=True, fix=eyes_fix) if odd else [(eye_mask(rgb, L, fix=eyes_fix), 'R')]
+        else:
+            parts = []
+        used = None
+        if odd:
+            for m_, side in parts:
                 col = ep['color'] if side == 'R' else ep['color2']
                 rgb, u_ = recolor(rgb, m_, col, float(ep.get('strength', 1)), keep_light=0.6, set_hue=True)
                 if u_ is not None:
                     used = u_ if used is None else np.maximum(used, u_)
-            if used is not None:
-                masks['eyes'] = used
-        else:
-            em = eye_mask(rgb, L, fix=eyes_fix)
+        elif parts:
+            em = parts[0][0]
+            for m_, _ in parts[1:]:
+                em = np.maximum(em, m_)
             rgb, used = recolor(rgb, em, ep['color'], float(ep.get('strength', 1)), keep_light=0.6, set_hue=True)
+        if used is not None:
             masks['eyes'] = used
     return rgb, masks
 

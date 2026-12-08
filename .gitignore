@@ -12,3 +12,5 @@ __pycache__/
 프로그램/오류.log
 프로그램/.그래픽카드_사용중
 프로그램/models/dwpose.onnx
+프로그램/models/anime_eye.onnx
+프로그램/models/sam2/

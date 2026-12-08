@@ -135,7 +135,11 @@ svg{display:block}
 .pin.moved{background:#ff375f}
 .vp .pic canvas.fixmask{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;opacity:.45}
 .shdot{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#0a84ff;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4);pointer-events:auto;cursor:move}
-.shdot.unsure{background:#ff9500}.shline.unsure{background:#ff9500}
+.shdot.unsure{background:#ff9500}
+.hpt{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45);pointer-events:auto;cursor:pointer}
+.hpt.y{background:#34c759}.hpt.n{background:#ff3b30}
+.hpt.auto{pointer-events:none;width:10px;height:10px;margin:-5px 0 0 -5px;border:2px dashed #fff;opacity:.75}
+.hpt.auto.y{background:rgba(52,199,89,.5)}.hpt.auto.n{background:rgba(255,59,48,.5)}.shline.unsure{background:#ff9500}
 #topt.warn{background:rgba(178,80,0,.92)!important}
 .eyering{position:absolute;border-radius:50%;border:2px solid #34c759;box-shadow:0 0 0 1px rgba(0,0,0,.45),inset 0 0 0 1px rgba(0,0,0,.25);transform:translate(-50%,-50%);pointer-events:auto;cursor:move;background:rgba(52,199,89,.12)}
 .eyering.auto{border-color:#0a84ff;background:rgba(10,132,255,.10);border-style:dashed}
@@ -571,7 +575,7 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-6px;background:var(--sw,
     <div class="insp-body" id="oneBody" hidden>
       <div class="onebox">
         <div class="onehead"><b id="oneName">이 장</b><button class="linkbtn tiny" onclick="perClear()">이 장 처음으로</button></div>
-        <div class="grp"><div class="grp-h">손보기 도구</div><div class="tools" id="tools"><button data-t="view" class="on" title="보기: 끌면 화면 이동, 휠 확대 (V)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5V5a1 1 0 0 1 2 0v3M5.5 7.5V3.5a1 1 0 0 1 2 0V7M7.5 7V3a1 1 0 0 1 2 0v4M9.5 7.5V4.5a1 1 0 0 1 2 0V10a4.5 4.5 0 0 1-4.5 4.5h-.3A4 4 0 0 1 3.4 13L2 10.6a1 1 0 0 1 1.6-1.2l.9 1.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>보기</span><kbd>V</kbd></button><button data-t="pin" title="핀: 클릭해서 꽂고, 끌면 그 둘레가 고무판처럼 휘어요. 안 움직일 곳에도 꽂아 붙잡아요 (P)"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.2V15" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>핀</span><kbd>P</kbd></button><button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8h9M8 4.5L11.5 8 8 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 3v10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>밀기</span><kbd>B</kbd></button><button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1.5l1.3 3.2L12.5 6 9.3 7.3 8 10.5 6.7 7.3 3.5 6l3.2-1.3z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg><span>광택 지우개</span><kbd>E</kbd></button><button data-t="fix" title="배경 고정: 캐릭터랑 같이 휘면 안 되는 벽·창틀을 칠해요 (F)"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>배경 고정</span><kbd>F</kbd></button><button data-t="sh" id="shToolBtn" title="어깨 점: 찾은 어깨 점을 끌어서 고쳐요. 바뀐 곳을 켜도 나와요 (S)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 13c0-3 2.5-5 6-5s6 2 6 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="3.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="12.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="8" cy="4.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>어깨 점</span><kbd>S</kbd></button><button data-t="eye" id="eyeToolBtn" title="눈 위치: 눈 색을 바꿀 눈동자 자리를 직접 잡아요. 원을 끌어 옮기고, 오른쪽 흰 점을 끌면 크기가 바뀌어요 (I)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><span>눈 위치</span><kbd>I</kbd></button></div></div>
+        <div class="grp"><div class="grp-h">손보기 도구</div><div class="tools" id="tools"><button data-t="view" class="on" title="보기: 끌면 화면 이동, 휠 확대 (V)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5V5a1 1 0 0 1 2 0v3M5.5 7.5V3.5a1 1 0 0 1 2 0V7M7.5 7V3a1 1 0 0 1 2 0v4M9.5 7.5V4.5a1 1 0 0 1 2 0V10a4.5 4.5 0 0 1-4.5 4.5h-.3A4 4 0 0 1 3.4 13L2 10.6a1 1 0 0 1 1.6-1.2l.9 1.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>보기</span><kbd>V</kbd></button><button data-t="pin" title="핀: 클릭해서 꽂고, 끌면 그 둘레가 고무판처럼 휘어요. 안 움직일 곳에도 꽂아 붙잡아요 (P)"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.2V15" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>핀</span><kbd>P</kbd></button><button data-t="push" title="밀기 붓: 끄는 방향으로 밀어요 (B)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8h9M8 4.5L11.5 8 8 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 3v10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>밀기</span><kbd>B</kbd></button><button data-t="erase" title="광택 지우개: 칠한 곳을 주변 색으로 메워요 (E)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1.5l1.3 3.2L12.5 6 9.3 7.3 8 10.5 6.7 7.3 3.5 6l3.2-1.3z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg><span>광택 지우개</span><kbd>E</kbd></button><button data-t="fix" title="배경 고정: 캐릭터랑 같이 휘면 안 되는 벽·창틀을 칠해요 (F)"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>배경 고정</span><kbd>F</kbd></button><button data-t="sh" id="shToolBtn" title="어깨 점: 찾은 어깨 점을 끌어서 고쳐요. 바뀐 곳을 켜도 나와요 (S)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 13c0-3 2.5-5 6-5s6 2 6 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="3.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="12.5" cy="10.2" r="1.6" fill="currentColor"/><circle cx="8" cy="4.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>어깨 점</span><kbd>S</kbd></button><button data-t="eye" id="eyeToolBtn" title="눈 위치: 눈 색을 바꿀 눈동자 자리를 직접 잡아요. 원을 끌어 옮기고, 오른쪽 흰 점을 끌면 크기가 바뀌어요 (I)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><span>눈 위치</span><kbd>I</kbd></button><button data-t="hair" id="hairToolBtn" title="머리 점: 머리카락을 AI 가 모양으로 따요. 빠진 머리는 왼쪽 클릭, 잘못 들어간 곳(모자·옷)은 오른쪽 클릭 (H)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 13.5C2.5 8 4.5 2.5 8 2.5s5.5 5.5 5 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5.5 5.5c1 2.5 3.5 3.2 6 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="11.5" r="1.6" fill="currentColor"/></svg><span>머리 점</span><kbd>H</kbd></button></div></div>
         <div class="grp"><div class="grp-h">이 장만 더하기·빼기 <span class="tiny">모든 장 값 기준 ±</span></div><div class="grp-b"><div class="sl dl" data-d="head_amt"><div class="lb"><span>머리 작게</span><span class="v"></span></div><input type="range" min="-0.08" max="0.08" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="head_top"><div class="lb"><span>정수리 내리기</span><span class="v"></span></div><input type="range" min="-0.3" max="0.3" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="neck_amt"><div class="lb"><span>목 굵게</span><span class="v"></span></div><input type="range" min="-0.2" max="0.2" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="widen_amt"><div class="lb"><span>어깨 넓히기</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_w"><div class="lb"><span>얼굴 너비</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_jaw"><div class="lb"><span>턱 너비</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_eye"><div class="lb"><span>눈 크기</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div><div class="sl dl" data-d="face_mid"><div class="lb"><span>중안부 길이</span><span class="v"></span></div><input type="range" min="-0.1" max="0.1" step="0.005" value="0"><div class="dlsub tiny"></div></div></div></div>
         <div class="grp"><div class="grp-h">이 장은 빼기</div><div class="grp-b"><div class="opt"><span>얼굴·몸 보정 빼기 (색감만)</span><input type="checkbox" class="sw" id="oneOff" onchange="setPer(d => d.off = this.checked)"></div><div class="opt"><span>어깨 넓히기만 빼기</span><input type="checkbox" class="sw" id="oneWidenOff" onchange="setPer(d => d.widen_off = this.checked)"></div><div class="opt" title="켜면 캐릭터만 움직이고 배경은 그대로 둬요"><span>캐릭터만 움직이기</span><input type="checkbox" class="sw" id="oneChar" checked onchange="setPer(d => d.char = this.checked)"></div></div></div>
         <div class="grp"><div class="grp-h">이 장에 한 것</div><div class="grp-b"><div class="onesum" id="oneSum"></div><div style="display:flex;gap:6px;margin-top:8px"><button class="btn" onclick="perUndo()">되돌리기 ⌘Z</button></div></div></div>
@@ -1045,6 +1049,7 @@ function showPreview(r, path, seq){
   if (S.cur && S.cur.path === path && !r.error){ if (r.before) S.before = r.before; S.after = r.after; S.size = [r.w, r.h];
     if (r.sh) T.sh = r.sh; T.shU = !!r.sh_unsure; if (T.tool === 'sh') renderTopt();
     T.eyes = r.eyes || null; if (T.tool === 'eye'){ renderTopt(); if (!T.drag) drawMarks(); } $('#eyeToolBtn').style.display = eyesOnHere() ? '' : 'none';
+    T.hairAuto = r.hair || null; T.hairAi = !!r.hair_ai; if (T.tool === 'hair'){ renderTopt(); if (!T.drag) drawMarks(); } $('#hairToolBtn').style.display = hairOnHere() ? '' : 'none';
     if (seq === undefined || seq >= T.seq){ if (!T.drag) dropLive(); }
     drawView(); showNose(r.nose); showHead(r.head); showErase(r.head); setWho(r.who); const ww = $('#widenWarn'); ww.style.display = r.widen_warn ? '' : 'none'; ww.textContent = r.widen_warn ? '⚠︎ 이 이미지: ' + r.widen_warn : ''; }
 }
@@ -1252,7 +1257,7 @@ class Live {
 const T = {tool:'view', per:{}, hist:[], live:null, drag:null, seq:0, saveT:null, edited:new Set(),
   push:{r:0.05, s:0.6}, erase:{r:0.012}, fix:{r:0.03}, sh:null, prevView:null};
 function perOf(){ return T.per || {}; }
-function perCount(d){ d = d || perOf(); return (d.pins || []).length + (d.push || []).length + (d.erase || []).length + (d.fix || []).length + (d.sh ? 1 : 0) + (d.eyes ? 1 : 0) + (d.off ? 1 : 0) + (d.widen_off ? 1 : 0) + Object.keys(d.d || {}).length; }
+function perCount(d){ d = d || perOf(); return (d.pins || []).length + (d.push || []).length + (d.erase || []).length + (d.fix || []).length + (d.sh ? 1 : 0) + (d.eyes ? 1 : 0) + (d.hair_pts || []).length + (d.off ? 1 : 0) + (d.widen_off ? 1 : 0) + Object.keys(d.d || {}).length; }
 async function loadPer(){
   T.per = (S.cur && await api('per_get', S.cur.path)) || {}; T.hist = []; dropLive(true); renderOne(); drawMarks();
 }
@@ -1282,12 +1287,14 @@ function renderOne(){
   if ((d.fix || []).length) parts.push(`고정 칠하기 ${d.fix.length}번`);
   if (d.sh) parts.push('어깨 점 직접 잡음');
   if (d.eyes) parts.push(`눈 위치 직접 잡음 (${d.eyes.length}개)`);
+  if ((d.hair_pts || []).length) parts.push(`머리 점 ${d.hair_pts.length}개`);
   for (const [k, v] of Object.entries(d.d || {})) parts.push(DNAME[k] + ' ' + dfmt(k, v));
   renderDeltas();
   $('#oneSum').textContent = parts.length ? parts.join(' · ') : '아직 없어요.';
   $$('#tools button').forEach(b => b.classList.toggle('on', b.dataset.t === T.tool));
   $('#shToolBtn').style.display = S.fx.widen ? '' : 'none';
   $('#eyeToolBtn').style.display = eyesOnHere() ? '' : 'none';
+  $('#hairToolBtn').style.display = hairOnHere() ? '' : 'none';
   $('#oneWidenOff').closest('.opt').style.display = S.fx.widen ? '' : 'none';
 }
 function setInsp(which){
@@ -1328,10 +1335,12 @@ $$('#oneBody .sl.dl').forEach(row => {
   inp.ondblclick = () => { inp.value = 0; inp.onchange(); };
 });
 
+function hairOnHere(){ const p = S.who && S.colors[S.who]; return !!(p && p.hair && p.hair.on) || !!(perOf().hair_pts || []).length; }
 function eyesOnHere(){ const p = S.who && S.colors[S.who]; return !!(p && p.eyes && p.eyes.on) || !!perOf().eyes; }
 function setTool(t){
   if (t === 'sh' && !S.fx.widen) t = 'view';
   if (t === 'eye' && !eyesOnHere()) t = 'view';
+  if (t === 'hair' && !hairOnHere()) t = 'view';
   const was = T.tool; T.tool = t;
   if (t !== 'view'){
     if (was === 'view'){ T.prevView = S.view; if (S.view !== 'after'){ S.view = 'after'; syncView(); } }
@@ -1356,6 +1365,9 @@ function renderTopt(){
     h = d.eyes ? `눈 위치를 직접 잡았어요 · 원을 끌어 옮기고, 오른쪽 흰 점을 끌어 크기 조절 · 오른쪽 클릭: 그 눈 빼기${d.eyes.length < 2 ? ' <button onclick="eyeAdd()">＋ 눈 추가</button>' : ''} <button onclick="eyeAuto()">자동으로</button>`
       : (T.eyes && T.eyes.length) ? `파란 점선 원이 자동으로 찾은 눈이에요 · 어긋났으면 끌어서 눈동자에 맞추세요${T.eyes.length < 2 ? ' · 한쪽 눈을 못 찾았으면 <button onclick="eyeAdd()">＋ 눈 추가</button>' : ''}`
       : '눈을 못 찾았어요 · <button onclick="eyeAdd()">＋ 눈 추가</button>를 눌러 원을 만들고 눈동자에 끌어다 놓으세요'; }
+  else if (t === 'hair'){ const n = (perOf().hair_pts || []).length;
+    h = T.hairAi === false ? 'AI 모델이 아직 없어서 머리카락을 색으로 찾고 있어요 · 머리 점은 AI 모델을 받은 뒤에 써요'
+      : `왼쪽 클릭: 여기도 머리카락 (초록) · 오른쪽 클릭: 여기는 아님 (빨강, 모자·옷·얼굴) · 찍은 점 오른쪽 클릭: 빼기 · 점선 점은 자동으로 찍은 점${n ? ' <button onclick="hairAuto()">자동으로</button>' : ''}`; }
   el.innerHTML = h; el.classList.toggle('on', !!h); el.classList.toggle('warn', t === 'sh' && !perOf().sh && !!T.shU);
 }
 function afterVp(){ return $('#view .vp[data-k="a"]'); }
@@ -1387,6 +1399,10 @@ function drawMarks(){
     const pf = S.who && S.colors[S.who], odd = !!(pf && pf.eyes && pf.eyes.odd);      // 오드아이일 때만 어느 눈인지 표시
     const lx = odd && es.length > 1 ? Math.min(...es.map(e => e[0])) : null;
     es.forEach((e, i) => { if (!e) return; h += `<div class="eyering${man ? '' : ' auto'}" data-i="${i}" style="left:${e[0] * 100}%;top:${e[1] / hr * 100}%;width:${e[2] * 200}%;height:${e[2] * 200 / hr}%"><span class="rz"></span>${lx !== null ? `<span class="x">${e[0] === lx ? '그림 왼쪽 눈' : '그림 오른쪽 눈'}</span>` : ''}</div>`; }); }
+  if (T.tool === 'hair'){ const up = d.hair_pts || [];
+    const near = (a) => up.some(q => Math.hypot(q[0] - a[0], q[1] - a[1]) < 0.04);
+    (T.hairAuto || []).forEach(p => { if (!near(p)) h += `<div class="hpt auto ${p[2] ? 'y' : 'n'}" style="left:${p[0] * 100}%;top:${p[1] / hr * 100}%"></div>`; });
+    up.forEach((p, i) => { h += `<div class="hpt ${p[2] ? 'y' : 'n'}" data-i="${i}" style="left:${p[0] * 100}%;top:${p[1] / hr * 100}%"></div>`; }); }
   mk.innerHTML = h; placeShLine(); drawFixMask();
   let bc = pic.querySelector('.bcur'); if (!bc){ bc = document.createElement('div'); bc.className = 'bcur'; pic.appendChild(bc); }
 }
@@ -1423,12 +1439,20 @@ function eyeAdd(){
   es.push(es.length ? [Math.min(0.97, es[0][0] + r * 4), es[0][1], r] : [0.5, hr * 0.35, r]);
   setPer(d => { d.eyes = es; });
 }
+function hairAuto(){ setPer(d => { Reflect.deleteProperty(d, 'hair_pts'); }); }
+function hairAdd(x, y, lab){ setPer(d => { d.hair_pts = (d.hair_pts || []).concat([[x, y, lab]]); }); }
+function hairDrop(i){ setPer(d => { d.hair_pts.splice(i, 1); if (!d.hair_pts.length) Reflect.deleteProperty(d, 'hair_pts'); }); }
 function eyeAuto(){ setPer(d => { d.eyes = null; Reflect.deleteProperty(d, 'eyes'); }); }
 function eyeDrop(i){ setPer(d => { d.eyes.splice(i, 1); if (!d.eyes.length) Reflect.deleteProperty(d, 'eyes'); }); }
 $('#view').addEventListener('contextmenu', e => {
+  if (T.tool === 'hair' && !S.picking){ const vp = e.target.closest('.vp'); if (!vp || vp.dataset.k !== 'a') return; e.preventDefault();
+    if (T.rdown && Math.hypot(e.clientX - T.rdown[0], e.clientY - T.rdown[1]) > 6) return;      // 오른쪽 끌기(화면 이동)는 점 안 찍음
+    const dot = e.target.closest('.hpt:not(.auto)'); if (dot){ hairDrop(+dot.dataset.i); return; }
+    const [x, y] = normPos(e); hairAdd(x, y, 0); return; }
   if (T.tool === 'eye' && e.target.closest('.eyering') && perOf().eyes){ e.preventDefault(); eyeDrop(+e.target.closest('.eyering').dataset.i); return; }
   if (T.tool === 'pin' && e.target.classList.contains('pin')){ e.preventDefault(); const i = +e.target.dataset.i; setPer(d => d.pins.splice(i, 1)); }
 });
+$('#view').addEventListener('mousedown', e => { if (e.button === 2) T.rdown = [e.clientX, e.clientY]; }, true);
 $('#view').addEventListener('mousedown', e => {
   if (T.tool === 'view' || e.button !== 0 || S.picking) return;
   const vp = e.target.closest('.vp'); if (!vp || vp.dataset.k !== 'a') return;
@@ -1442,6 +1466,7 @@ $('#view').addEventListener('mousedown', e => {
     const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); T.drag = null; setPer(d => d.sh = base); };
     window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up); return;
   }
+  if (T.tool === 'hair'){ if (!e.target.closest('.hpt')) hairAdd(x, y, 1); return; }
   if (T.tool === 'eye'){
     const ring = e.target.closest('.eyering'); if (!ring) return;
     const i = +ring.dataset.i, base = JSON.parse(JSON.stringify(perOf().eyes || T.eyes || [])); if (!base[i]) return;
@@ -2001,7 +2026,7 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space' && !e.repeat && S.cur && S.tab === 'fix'){ e.preventDefault(); S.holdOrig = true; drawView(); }
   if (S.cur && S.tab === 'fix' && e.target.type !== 'range' && VZ.key(e)) e.preventDefault();
   if (S.cur && S.tab === 'fix' && !e.ctrlKey && !e.metaKey && !e.altKey){
-    const k = e.key.toLowerCase(), m = {v:'view', p:'pin', b:'push', e:'erase', f:'fix', s:'sh', i:'eye'};
+    const k = e.key.toLowerCase(), m = {v:'view', p:'pin', b:'push', e:'erase', f:'fix', s:'sh', i:'eye', h:'hair'};
     if (m[k]){ e.preventDefault(); setTool(m[k]); if (m[k] !== 'view') setInsp('one'); }
     if (e.key === '[' || e.key === ']'){ const o = T.tool === 'push' ? T.push : T.tool === 'erase' ? T.erase : T.tool === 'fix' ? T.fix : null;
       if (o){ e.preventDefault(); o.r = Math.max(0.003, Math.min(0.2, o.r * (e.key === ']' ? 1.15 : 0.87))); renderTopt(); } }
