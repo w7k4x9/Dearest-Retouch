@@ -568,6 +568,19 @@ class Engine:
                 if why:
                     with lock: stats['review'].append(f'{nm} — {why} → 얼굴·몸 보정 건너뜀')
                     L = None
+            e_fix = None
+            if prof is not None and pi.get('eyes') and (prof.get('eyes') or {}).get('on'):
+                # 이 장에서 직접 잡은 눈 (그림 너비 기준 0..1 → 픽셀)
+                e_fix = [[float(v) * im.size[0] for v in e[:3]] for e in pi['eyes'] if e] or None
+            if prof is not None and L is None and e_fix:
+                import recolor
+                rgb0 = np.asarray(im.convert('RGB'), np.float32) / 255.0
+                rgb1, ms = recolor.apply_profile(rgb0, None, prof, None, eyes_fix=e_fix)
+                if ms:
+                    res = Image.fromarray((np.clip(rgb1, 0, 1) * 255 + 0.5).astype(np.uint8))
+                    if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))
+                    im = res
+                    with lock: stats['recolored'] += 1
             if prof is not None and L is not None:
                 import recolor, head as _hd
                 rgb0 = np.asarray(im.convert('RGB'), np.float32) / 255.0
@@ -576,7 +589,7 @@ class Engine:
                     al = _hd.segment((rgb0 * 255 + 0.5).astype(np.uint8)) if need_alpha else None
                 if (prof.get('hair') or {}).get('on') and al is None:
                     prof = dict(prof, hair=dict(prof['hair'], on=False))
-                rgb1, ms = recolor.apply_profile(rgb0, L, prof, al)
+                rgb1, ms = recolor.apply_profile(rgb0, L, prof, al, eyes_fix=e_fix)
                 if ms:
                     res = Image.fromarray((np.clip(rgb1, 0, 1) * 255 + 0.5).astype(np.uint8))
                     if im.mode == 'RGBA': res.putalpha(im.getchannel('A'))

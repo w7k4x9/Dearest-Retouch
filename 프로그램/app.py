@@ -116,7 +116,7 @@ class Api:
             data = dict(data); data['d'] = {k: float(v) for k, v in (data.get('d') or {}).items() if abs(float(v or 0)) > 1e-6}
             if not data['d']:
                 data.pop('d')
-        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh', 'd')):
+        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh', 'eyes', 'd')):
             d[path] = data
         else:
             d.pop(path, None)
@@ -287,6 +287,7 @@ class Api:
         return dict(ok=True)
 
     def restart_app(self):
+        _note_close('업데이트 후 다시 켜기')
         try:
             import gpu; gpu.unmark()     # 정상 재시작: 꺼짐 표시 지우기
             updater.restart()
@@ -469,10 +470,10 @@ class Api:
                         c['alpha'] = _hmod.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
                     c['erased'] = _hmod.remove_person(c['rgb'], c['alpha'])
                 er = c['erased']
-                hit = (c['rgb'] if er is None else er, None, None, None, None, 'erase_full' if er is None else 'erased', None, None)
+                hit = (c['rgb'] if er is None else er, None, None, None, None, 'erase_full' if er is None else 'erased', None, None, None)
                 c.setdefault('geo', {})[gkey] = hit
             if hit is not None:
-                rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn = hit
+                rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn, eyes_auto = hit
             else:
                 if fast or geo_on:
                     # 오려내기·얼굴 찾기는 그림마다 한 번만
@@ -518,6 +519,7 @@ class Api:
                 try:
                     rgb = c['rgb']
                     nose_info, mask, color_mask, who = None, None, None, None
+                    eyes_auto = None
                     colors = fx.get('colors') or {}
                     if colors and core.nose_available():
                         import recolor, face
@@ -527,6 +529,16 @@ class Api:
                         if prof and ((prof.get('hair') or {}).get('on') or (prof.get('eyes') or {}).get('on') or has_cloth):
                             if 'L' not in c:
                                 c['L'] = face.landmarks(c['im'])
+                            # 이 장에서 직접 잡은 눈 (화면 너비 기준 0..1 → 픽셀)
+                            wpx = float(c['rgb'].shape[1])
+                            e_fix = [[float(v) * wpx for v in e[:3]] for e in (per.get('eyes') or []) if e] or None
+                            if (prof.get('eyes') or {}).get('on'):
+                                eyes_auto = [[x_ / wpx, y_ / wpx, r_ / wpx] for x_, y_, r_ in recolor.eye_guess(c['L'])]
+                            if c['L'] is None and e_fix and (prof.get('eyes') or {}).get('on'):
+                                # 얼굴을 못 찾았어도 직접 잡은 눈은 칠해요
+                                rgb, ms = recolor.apply_profile(rgb, None, prof, None, eyes_fix=e_fix)
+                                if ms:
+                                    color_mask = np.max(np.stack([(m > 0.5).astype(np.float32) for m in ms.values()]), 0)
                             if c['L'] is not None:
                                 al = None
                                 if ((prof.get('hair') or {}).get('on') or has_cloth) and core.head_available():
@@ -536,7 +548,7 @@ class Api:
                                     al = c['alpha']
                                 elif (prof.get('hair') or {}).get('on'):
                                     prof = dict(prof, hair=dict(prof['hair'], on=False))
-                                rgb, ms = recolor.apply_profile(rgb, c['L'], prof, al)
+                                rgb, ms = recolor.apply_profile(rgb, c['L'], prof, al, eyes_fix=e_fix)
                                 if ms:
                                     color_mask = np.max(np.stack([(m > 0.5).astype(np.float32) for m in ms.values()]), 0)
                     if fx.get('nose') and core.nose_available():
@@ -607,7 +619,7 @@ class Api:
                 g = c['geo']
                 while len(g) >= 6:
                     g.pop(next(iter(g)))
-                g[gkey] = (rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn)
+                g[gkey] = (rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn, eyes_auto)
             p = core.clean_params(params)
             out = rgb if core.is_identity(p) else core.grade(rgb, p)
             nose_only = mask
@@ -661,7 +673,7 @@ class Api:
             if shoulders:
                 wr = float(rgb.shape[1])
                 shn = [[shoulders['l'][0] / wr, shoulders['l'][1] / wr], [shoulders['r'][0] / wr, shoulders['r'][1] / wr]]
-            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast, sh=shn, sh_unsure=bool(shoulders and shoulders.get('unsure')))
+            return dict(after=after, before=c['before'] if want_before else None, w=c['size'][0], h=c['size'][1], nose=nose_info, head=head_info, who=who, widen_warn=widen_warn, fast=fast, sh=shn, sh_unsure=bool(shoulders and shoulders.get('unsure')), eyes=eyes_auto)
         except Exception as e:
             _log_error('미리보기', e)
             return dict(error=str(e))
@@ -921,6 +933,7 @@ class Api:
 
     # ---------------------------------------------------------- 창
     def win_close(self):
+        _note_close('앱 안 닫기 버튼')
         self._cancel.set()
         threading.Thread(target=self._win.destroy, daemon=True).start()
 
@@ -1048,6 +1061,66 @@ def _fit_to_screen(win):
         _log_error('창 크기 맞추기', e)
 
 
+_CLOSE = {'why': None}
+
+
+def _note_close(why):
+    """앱이 왜 닫히는지 기억 (꺼짐 원인을 오류.log 로 구분하려고)"""
+    if not _CLOSE['why']:
+        _CLOSE['why'] = why
+
+
+def _log_line(msg):
+    try:
+        with open(os.path.join(HERE, '오류.log'), 'a', encoding='utf-8') as f:
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+    except Exception:
+        pass
+
+
+def _watch_engine(win):
+    """화면(WebView2) 쪽 프로세스가 죽으면 기록하고, 그림 그리는 쪽이면 화면을 다시 불러와 살림.
+    .NET 쪽 처리 안 된 오류도 오류.log 에 남김."""
+    def failed(sender, args):
+        kind = str(args.ProcessFailedKind)
+        try:
+            reason = str(args.Reason)
+        except Exception:
+            reason = ''
+        _log_line(f'화면 엔진 문제: {kind} {reason}')
+        if 'Browser' in kind:
+            _note_close(f'화면 엔진(WebView2) 꺼짐: {kind}')
+            return
+        try:
+            sender.Reload()       # 화면이 하얗게 멈추는 대신 다시 그림 (작업 목록은 파이썬 쪽에 남아 있음)
+            _log_line('화면 다시 불러옴')
+        except Exception as e:
+            _log_error('화면 다시 불러오기', e)
+
+    def hook():
+        try:
+            win.native.browser.webview.CoreWebView2.ProcessFailed += failed
+        except Exception as e:
+            _log_error('화면 엔진 감시 걸기', e)
+
+    def later():
+        # CoreWebView2 는 화면이 다 뜬 뒤에 생기고, 창을 만든 스레드에서만 건드릴 수 있어요
+        try:
+            win.events.loaded.wait(60)
+            import System
+            win.native.Invoke(System.Action(hook))
+        except Exception as e:
+            _log_error('화면 엔진 감시 걸기', e)
+    threading.Thread(target=later, daemon=True).start()
+    try:
+        import System
+        def unhandled(sender, args):
+            _log_line(f'.NET 처리 안 된 오류: {args.ExceptionObject}')
+        System.AppDomain.CurrentDomain.UnhandledException += unhandled
+    except Exception:
+        pass
+
+
 def _crash_log():
     """갑자기 꺼질 때(파이썬 밖에서 터지는 오류 포함) 원인을 오류.log 에 남김"""
     try:
@@ -1056,6 +1129,11 @@ def _crash_log():
         f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] 앱 시작 v{APP_VERSION}\n"); f.flush()
         faulthandler.enable(f, all_threads=True)
         globals()['_crash_file'] = f
+        if sys.stderr is None:
+            # pythonw 로 켜면 화면 없는 프로그램이라 부품(mediapipe 등)이 죽기 직전 남기는 말이 사라짐 → 오류.log 로
+            os.environ.setdefault('GLOG_minloglevel', '2')       # 평소 경고 줄은 빼고 오류만
+            os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
+            os.dup2(f.fileno(), 2)
     except Exception:
         pass
     sys.excepthook = lambda t, e, tb: _log_error('처리 안 된 오류', e)
@@ -1105,6 +1183,12 @@ def main():
         else:
             _round_corners(w)
             _set_icon(w)
+        try:
+            w.events.closing += lambda: _note_close('창 바깥에서 닫힘 (작업 표시줄·Alt+F4 등)')
+        except Exception:
+            pass
+        if sys.platform == 'win32':
+            _watch_engine(w)
         noop = lambda e: None
         w.dom.document.events.dragenter += DOMEventHandler(noop, True, True)
         w.dom.document.events.dragover += DOMEventHandler(noop, True, True, debounce=500)
@@ -1112,6 +1196,7 @@ def main():
 
     import atexit, gpu
     atexit.register(gpu.unmark)          # 정상으로 닫으면 '그래픽카드 쓰다 꺼짐' 표시를 지움
+    atexit.register(lambda: _log_line(f"앱 종료: {_CLOSE['why'] or '이유 모름 (창이 스스로 닫힘)'}"))
     ico = os.path.join(HERE, 'icon.ico')
     try:   # 창·작업 표시줄 아이콘 (이걸 안 주면 파이썬 아이콘이 들어감)
         webview.start(bind, win, gui='edgechromium' if sys.platform == 'win32' else None, debug=False, icon=ico)
