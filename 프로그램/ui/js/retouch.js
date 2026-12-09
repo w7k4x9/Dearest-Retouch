@@ -341,6 +341,15 @@ window.RETOUCH = (() => {
   }
 
   function bindControls() {
+    // 보정 우측 인스펙터 3분할 탭 (프리셋·기본 | 색감 세부 | 캐릭터·고급)
+    $$('#rtInspTabs button').forEach(b => {
+      b.onclick = () => {
+        $$('#rtInspTabs button').forEach(x => x.classList.toggle('active', x === b));
+        if ($('#rtInspScroll')) $('#rtInspScroll').dataset.g = b.dataset.g;
+        if (window.syncAllRangeFills) window.syncAllRangeFills();
+      };
+    });
+
     // 뷰 모드
     $$('#rtViewSeg button').forEach(b => {
       b.onclick = () => { viewMode = b.dataset.v; syncViewButtons(); saveLastSoon(); };

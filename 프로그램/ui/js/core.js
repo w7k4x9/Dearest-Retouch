@@ -98,7 +98,9 @@ function openLightbox(item) {
   }
 
   $('#lbName').textContent = item.name || '';
-  $('#lbMeta').textContent = item.score != null ? `얼굴 점수 ${item.score}점` : '';
+  $('#lbMeta').textContent = item.score != null
+    ? (`${item.score}점` + (item._detail ? ` · ${item._detail}` : ''))
+    : '';
   $('#lbGood').classList.toggle('hidden', !item._fromCull);
   $('#lbBad').classList.toggle('hidden', !item._fromCull);
   $('#lightbox').classList.add('show');

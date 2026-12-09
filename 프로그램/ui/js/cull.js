@@ -41,6 +41,47 @@ window.CULL = (() => {
     $('#btnCullRun').onclick = runAnalyze;
     $('#btnCullStop').onclick = () => api('cull_cancel');
 
+    // 인스펙터 일괄 정리 도구 바인딩
+    const cutRng = $('#setCutRange');
+    if (cutRng) {
+      cutRng.oninput = () => {
+        cutoffScore = Math.round(parseFloat(cutRng.value));
+        $('#setCutVal').textContent = `${cutoffScore}점`;
+        updateBulkControls();
+      };
+    }
+    if ($('#btnApplyCut')) {
+      $('#btnApplyCut').onclick = () => {
+        if (!lastFiltered.length) return;
+        let nRej = 0, nOk = 0;
+        lastFiltered.forEach(it => {
+          if (it.score < cutoffScore) { rejects.add(it.path); picks.delete(it.path); nRej++; }
+          else { picks.add(it.path); rejects.delete(it.path); nOk++; }
+        });
+        syncRenderedCardStates();
+        updateFooter();
+        toast(`${cutoffScore}점 기준: ${nRej.toLocaleString()}장 탈락 / ${nOk.toLocaleString()}장 합격`, 'good');
+      };
+    }
+    if ($('#btnBulkReject')) {
+      $('#btnBulkReject').onclick = () => {
+        if (!lastFiltered.length) return;
+        lastFiltered.forEach(it => { rejects.add(it.path); picks.delete(it.path); });
+        syncRenderedCardStates();
+        updateFooter();
+        toast(`현재 목록 ${lastFiltered.length.toLocaleString()}장을 탈락 처리했어요`, 'good');
+      };
+    }
+    if ($('#btnBulkApprove')) {
+      $('#btnBulkApprove').onclick = () => {
+        if (!lastFiltered.length) return;
+        lastFiltered.forEach(it => { picks.add(it.path); rejects.delete(it.path); });
+        syncRenderedCardStates();
+        updateFooter();
+        toast(`현재 목록 ${lastFiltered.length.toLocaleString()}장을 합격 처리했어요`, 'good');
+      };
+    }
+
     $('#btnCullRebuild').onclick = async () => {
       const ok = await ask('안목 프로필 재학습', '7~12월 이미지\\업로드용 폴더 전체에서 얼굴을 다시 추출해 안목 기준을 갱신할까요?\n(약 3~5분 소요됩니다)', { okText: '재학습 시작' });
       if (!ok) return;
@@ -137,30 +178,38 @@ window.CULL = (() => {
   }
 
   async function refreshCharBar() {
+    const sec = $('#cullCharSec');
     const bar = $('#cullCharBar');
-    if (!bar) return;
+    if (!bar || !sec) return;
     const list = await api('cull_detect_chars');
-    if (!list || !list.length) { bar.classList.add('hidden'); return; }
-    bar.classList.remove('hidden');
-    bar.innerHTML = '<span class="muted" style="font-weight:600;">캐릭터별 나이대</span>';
+    if (!list || !list.length) { sec.classList.add('hidden'); return; }
+    sec.classList.remove('hidden');
+    if ($('#cullCharCount')) $('#cullCharCount').textContent = `${list.length}명`;
+    bar.innerHTML = '';
     const optsHtml = Object.entries(BUCKET_SHORT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
-    list.slice(0, 14).forEach(info => {
-      const wrap = document.createElement('span');
-      wrap.className = 'char-pill';
+    list.slice(0, 16).forEach(info => {
+      const row = document.createElement('div');
+      row.className = 'char-age-row';
       const curVal = (charDeforms[info.char] && charDeforms[info.char] !== 'auto') ? charDeforms[info.char] : (info.effective || 'auto');
-      const autoHint = (info.saved === 'auto' && info.inferred !== 'auto') ? ' (자동추론)' : '';
-      wrap.innerHTML = `<strong>${info.char}</strong><span class="muted">${info.count}</span><select title="${info.char} 데포르메 기준${autoHint}">${optsHtml}</select>`;
-      const sel = wrap.querySelector('select');
+      const autoHint = (info.saved === 'auto' && info.inferred !== 'auto') ? ' (자동)' : '';
+      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${info.char}</strong> <span class="tiny">${info.count}</span></span><select title="${info.char}${autoHint}">${optsHtml}</select>`;
+      const sel = row.querySelector('select');
       sel.value = curVal;
       sel.onchange = async () => {
         const v = sel.value;
         charDeforms[info.char] = v;
         await api('cull_set_char_deform', info.char, v);
-        toast(`${info.char} → ${BUCKET_SHORT[v]} 설정 저장됨`, 'good');
+        toast(`${info.char} → ${BUCKET_SHORT[v]} 저장됨`, 'good');
         if (data) runAnalyze();
       };
-      bar.appendChild(wrap);
+      bar.appendChild(row);
     });
+  }
+
+  function updateBulkControls() {
+    const nUnder = lastFiltered.filter(it => it.score < cutoffScore).length;
+    if ($('#btnApplyCut')) $('#btnApplyCut').textContent = `${cutoffScore}점 미만 ${nUnder.toLocaleString()}장 컷`;
+    if ($('#btnBulkReject')) $('#btnBulkReject').textContent = `목록 탈락 (${lastFiltered.length.toLocaleString()})`;
   }
 
   async function runAnalyze() {
@@ -168,7 +217,7 @@ window.CULL = (() => {
     const deformPreset = $('#cullDeform') ? $('#cullDeform').value : 'auto';
     const r = await api('cull_analyze', mode, useAes, null, deformPreset, [...refs], charDeforms);
     if (!r.ok) { toast(r.why || '분석 시작 실패', 'bad'); return; }
-    $('#btnCullRun').disabled = true;
+    $('#btnCullRun').classList.add('hidden');
     $('#btnCullStop').classList.remove('hidden');
     $('#cullEmpty').classList.remove('hidden');
     $('#cullGrid').classList.add('hidden');
@@ -188,6 +237,7 @@ window.CULL = (() => {
   };
 
   window.onCullDone = res => {
+    $('#btnCullRun').classList.remove('hidden');
     $('#btnCullRun').disabled = false;
     $('#btnCullStop').classList.add('hidden');
     if (res.error) {
@@ -238,9 +288,13 @@ window.CULL = (() => {
   function updateFooter() {
     const nP = picks.size, nR = rejects.size;
     $('#cullSummary').innerHTML = data
-      ? `합격 <strong style="color:var(--good-tx)">${nP.toLocaleString()}장</strong> · 탈락 <strong style="color:var(--bad-tx)">${nR.toLocaleString()}장</strong> <span class="muted">(Shift+클릭: 범위 일괄 선택 · 커트라인으로 한 번에 컷 가능)</span>`
-      : '분석 전입니다.';
+      ? `<span>합격 <strong style="color:var(--good-tx)">${nP.toLocaleString()}장</strong> · 탈락 <strong style="color:var(--bad-tx)">${nR.toLocaleString()}장</strong></span>`
+      : '<span>폴더를 넣고 분석을 시작하세요</span>';
+    const hasData = !!data;
+    $('#btnCullToRetouch').classList.toggle('hidden', !hasData);
     $('#btnCullToRetouch').disabled = (nP === 0 && nR === 0);
+    $('#btnCullRun').textContent = hasData ? '다시 분석' : '내 안목으로 분석';
+    $('#btnCullRun').classList.toggle('btn-primary', !hasData);
     $('#btnCullMoveBad').disabled = (nR === 0);
     $('#btnCullExportTxt').disabled = getBadItems().length === 0;
   }
@@ -258,6 +312,7 @@ window.CULL = (() => {
 
   /* 갈래 1: 같은 장면 후보끼리 비교 */
   function renderGroupMode() {
+    if ($('#cullBulkSec')) $('#cullBulkSec').classList.add('hidden');
     const rail = $('#cullGroupRail');
     rail.classList.remove('hidden');
     const groups = data.groups || [];
@@ -334,9 +389,10 @@ window.CULL = (() => {
     updateFooter();
   }
 
-  /* 갈래 2: 캐릭터 세트 전체에서 수준 이하 솎아내기 (원클릭 일괄 탈락/합격 + 커트라인 슬라이더 + Shift 범위 선택 + 120장 무한 스크롤) */
+  /* 갈래 2: 캐릭터 세트 전체에서 수준 이하 솎아내기 (상단은 조용한 필터 1줄, 일괄 정리는 우측 인스펙터에!) */
   function renderSetMode() {
     $('#cullGroupRail').classList.add('hidden');
+    if ($('#cullBulkSec')) $('#cullBulkSec').classList.remove('hidden');
     if (gridObs) { gridObs.disconnect(); gridObs = null; }
     const items = data.items || [];
     const chars = data.chars || [];
@@ -362,61 +418,17 @@ window.CULL = (() => {
         <button class="${setFilter === 'warn' ? 'active' : ''}" data-f="warn"><span class="sdot warn" style="margin-right:4px;vertical-align:middle;"></span>애매함 (${nWarn.toLocaleString()})</button>
         <button class="${setFilter === 'good' ? 'active' : ''}" data-f="good"><span class="sdot good" style="margin-right:4px;vertical-align:middle;"></span>통과 (${nGood.toLocaleString()})</button>
       </div>
-      <div class="row" style="gap:5px;margin-left:4px;">
-        <button class="btn btn-bad btn-sm" id="btnBulkReject" title="현재 필터에 보이는 ${filtered.length.toLocaleString()}장을 한 번에 모두 탈락 처리">이 목록 전체 탈락 (${filtered.length.toLocaleString()})</button>
-        <button class="btn btn-good btn-sm" id="btnBulkApprove" title="현재 필터에 보이는 ${filtered.length.toLocaleString()}장을 한 번에 모두 합격 처리">전체 합격</button>
-      </div>
     `;
     $$('#setFiltSeg button').forEach(b => { b.onclick = () => { setFilter = b.dataset.f; renderSetMode(); }; });
 
-    $('#btnBulkReject').onclick = () => {
-      if (!filtered.length) return;
-      filtered.forEach(it => { rejects.add(it.path); picks.delete(it.path); });
-      syncRenderedCardStates();
-      updateFooter();
-      toast(`현재 목록 ${filtered.length.toLocaleString()}장을 한 번에 탈락 처리했어요`, 'good');
-    };
-    $('#btnBulkApprove').onclick = () => {
-      if (!filtered.length) return;
-      filtered.forEach(it => { picks.add(it.path); rejects.delete(it.path); });
-      syncRenderedCardStates();
-      updateFooter();
-      toast(`현재 목록 ${filtered.length.toLocaleString()}장을 한 번에 합격 처리했어요`, 'good');
-    };
-
     const charOpts = ['<option value="ALL">모든 캐릭터</option>']
-      .concat(chars.map(c => `<option value="${c.char}" ${setChar === c.char ? 'selected' : ''}>${c.char} (${c.total}장 · 평균 ${c.median}점 · 하위 ${c.bad})</option>`))
+      .concat(chars.map(c => `<option value="${c.char}" ${setChar === c.char ? 'selected' : ''}>${c.char} (${c.total}장)</option>`))
       .join('');
-    const underCut = filtered.filter(it => it.score < cutoffScore).length;
-    $('#cullSubRight').innerHTML = `
-      <div class="row" style="gap:6px;background:var(--grp);padding:2px 8px;border-radius:8px;" title="이 점수 미만은 일괄 탈락, 이상은 일괄 합격으로 한 번에 나눕니다">
-        <span class="muted">커트라인</span>
-        <input type="range" class="compact" id="setCutRange" min="20" max="90" step="1" value="${cutoffScore}" style="width:92px;">
-        <strong id="setCutVal" style="font-size:11.5px;min-width:34px;font-variant-numeric:tabular-nums;">${cutoffScore}점</strong>
-        <button class="btn btn-primary btn-sm" id="btnApplyCut">미만 ${underCut.toLocaleString()}장 컷</button>
-      </div>
-      <select id="setCharSel">${charOpts}</select>
-    `;
-    const cutRng = $('#setCutRange');
-    if (window.syncRangeFill) window.syncRangeFill(cutRng);
-    cutRng.oninput = () => {
-      cutoffScore = parseInt(cutRng.value, 10);
-      $('#setCutVal').textContent = `${cutoffScore}점`;
-      const nUnder = filtered.filter(it => it.score < cutoffScore).length;
-      $('#btnApplyCut').textContent = `미만 ${nUnder.toLocaleString()}장 컷`;
-    };
-    $('#btnApplyCut').onclick = () => {
-      if (!filtered.length) return;
-      let nRej = 0, nOk = 0;
-      filtered.forEach(it => {
-        if (it.score < cutoffScore) { rejects.add(it.path); picks.delete(it.path); nRej++; }
-        else { picks.add(it.path); rejects.delete(it.path); nOk++; }
-      });
-      syncRenderedCardStates();
-      updateFooter();
-      toast(`${cutoffScore}점 기준: ${nRej.toLocaleString()}장 탈락 / ${nOk.toLocaleString()}장 합격 적용!`, 'good');
-    };
+    $('#cullSubRight').innerHTML = `<select id="setCharSel">${charOpts}</select>`;
     $('#setCharSel').onchange = e => { setChar = e.target.value; renderSetMode(); };
+
+    if (window.syncRangeFill) window.syncRangeFill($('#setCutRange'));
+    updateBulkControls();
 
     const grid = $('#cullGrid');
     grid.innerHTML = '';
@@ -511,46 +523,52 @@ window.CULL = (() => {
     if (it.deform && it.deform.maturity != null) subParts.push(`성숙 ${Math.round(it.deform.maturity)}`);
     if (it.consistency != null) subParts.push(`일관 ${it.consistency}`);
     if (it.aes_score != null) subParts.push(`미학 ${it.aes_score}`);
+    const detailTip = subParts.join(' · ');
     const isRef = refs.has(it.path);
 
-    const tagsHtml = (it.reasons || []).map(r => {
-      const c = r.startsWith('⚠') ? 'bad' : (r.startsWith('✓') || r.startsWith('★') ? 'good' : '');
-      const clean = r.replace(/^[⚠✓★]\s*/, '');
-      return `<span class="ctag ${c}">${clean}</span>`;
-    }).join('');
+    // 카드에는 시선을 어지럽히는 태그 폭탄 대신 핵심 경고 1줄만 (정상이면 나이대만 조용히)
+    const warnReason = (it.reasons || []).find(r => r.startsWith('⚠'));
+    const cleanWarn = warnReason ? warnReason.replace(/^⚠\s*/, '') : '';
+    const quietSub = (it.deform_used && it.deform_used !== 'auto' && BUCKET_SHORT[it.deform_used]) ? BUCKET_SHORT[it.deform_used] : '';
 
+    card.title = detailTip;
     card.innerHTML = `
       <div class="cull-img-box ${faceZoom ? '' : 'full-mode'}">
         <img src="${imgUrl}" loading="lazy" alt="">
         <span class="cull-rank-badge ${badgeCls}">${badgeTxt}</span>
         <span class="cull-score-pill">${it.score}점</span>
+        <div class="cull-hover-acts ${isRef ? 'pinned' : ''}">
+          <button type="button" class="${isRef ? 'active' : ''}" data-act="ref" title="기준 얼굴로 고정하고 재비교">${SVG_STAR}</button>
+          <button type="button" data-act="nai" title="NAI 찐빠보정으로 열기">${SVG_WAND}</button>
+        </div>
       </div>
       <div class="cull-card-body">
         <div class="cull-fname" title="${it.name}">${it.name}</div>
-        <div class="cull-subscores">${subParts.join(' · ')}</div>
-        <div class="cull-tags">${tagsHtml}</div>
+        <div class="cull-note ${cleanWarn ? '' : 'muted'}" title="${detailTip}">${cleanWarn || quietSub || detailTip}</div>
         <div class="cull-card-acts">
           ${isGroup ? `<button class="btn ${isPicked ? 'btn-good' : 'btn-primary'} btn-sm" data-act="pick">${isPicked ? '선택됨' : '선택'}</button>`
-                    : `<button class="btn ${isPicked ? 'btn-good' : ''} btn-sm" data-act="good" title="합격 (Shift+클릭: 범위 일괄 합격)">합격</button>`}
-          <button class="btn ${isRej ? 'btn-bad' : ''} btn-sm" data-act="bad" title="탈락 (Shift+클릭: 범위 일괄 탈락)">탈락</button>
-          <button class="iconbtn ${isRef ? 'active' : ''}" data-act="ref" title="이 얼굴을 캐릭터 기준 데포르메로 고정하고 재비교">${SVG_STAR}</button>
-          <button class="iconbtn" data-act="nai" title="NAI 찐빠보정으로 바로 수정">${SVG_WAND}</button>
+                    : `<button class="btn ${isPicked ? 'btn-good' : ''} btn-sm" data-act="good" title="합격 (Shift+클릭: 범위 선택)">합격</button>`}
+          <button class="btn ${isRej ? 'btn-bad' : ''} btn-sm" data-act="bad" title="탈락 (Shift+클릭: 범위 선택)">탈락</button>
         </div>
       </div>
     `;
 
-    card.querySelector('.cull-img-box').onclick = () => openLightbox({ ...it, _fromCull: true });
+    card.querySelector('.cull-img-box').onclick = e => {
+      if (e.target.closest('.cull-hover-acts')) return;
+      openLightbox({ ...it, _fromCull: true, _detail: detailTip });
+    };
     const bPick = card.querySelector('[data-act="pick"]');
     if (bPick && onPickOnly) bPick.onclick = onPickOnly;
     const bGood = card.querySelector('[data-act="good"]');
     if (bGood) bGood.onclick = e => markItem(it.path, 'good', e.shiftKey ? listIdx : -1, listIdx);
     card.querySelector('[data-act="bad"]').onclick = e => markItem(it.path, 'bad', e.shiftKey ? listIdx : -1, listIdx);
-    card.querySelector('[data-act="ref"]').onclick = () => {
+    card.querySelector('[data-act="ref"]').onclick = e => {
+      e.stopPropagation();
       if (refs.has(it.path)) { refs.delete(it.path); toast('기준 얼굴 고정 해제 (재계산 중…)'); }
       else { refs.add(it.path); toast('기준 얼굴로 고정했어요. 이 데포르메 기준으로 다시 비교합니다.', 'good'); }
       runAnalyze();
     };
-    card.querySelector('[data-act="nai"]').onclick = () => jumpToNai(it.path);
+    card.querySelector('[data-act="nai"]').onclick = e => { e.stopPropagation(); jumpToNai(it.path); };
     return card;
   }
 
