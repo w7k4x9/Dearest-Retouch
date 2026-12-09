@@ -514,6 +514,8 @@ class Api:
         if paths:
             files = [p for p in paths if os.path.isfile(p)]
         else:
+            # 분석 시작 전 실제 디스크 파일 목록 동기화 (이미 _탈락으로 이동·삭제된 유령 경로 차단)
+            self.rescan(True)
             seen = set()
             files = []
             for s in self._sources:
@@ -616,6 +618,8 @@ class Api:
 
     def cull_move_rejected(self, paths):
         """탈락 파일들을 각 폴더 안의 '_탈락' 하위 폴더로 안전 이동 (실행취소 가능)."""
+        if self._culling:
+            return dict(ok=False, why='분석이 끝난 뒤에 이동해 주세요')
         moved, errors = [], []
         for p in (paths or []):
             if not os.path.isfile(p):
@@ -637,13 +641,20 @@ class Api:
                 errors.append(f'{name}: {e}')
         if moved:
             self._cull_move_log.append(moved)
-            # 제외 목록에서 정리
             excl = set(self._edits.get('excluded') or [])
             for old, _ in moved:
                 excl.discard(old)
             self._edits['excluded'] = sorted(excl)
             self._write_edits()
-        return dict(ok=True, moved=len(moved), errors=errors, can_undo=bool(self._cull_move_log), sources=self.rescan(True))
+            self._srv.invalidate_disk()
+        return dict(
+            ok=True,
+            moved=len(moved),
+            moved_paths=[old for old, _ in moved],
+            errors=errors,
+            can_undo=bool(self._cull_move_log),
+            sources=self.rescan(True),
+        )
 
     def cull_undo_move(self):
         if not self._cull_move_log:

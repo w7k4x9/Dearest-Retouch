@@ -731,6 +731,55 @@ document.addEventListener('keyup', e => {
   }
 });
 
+/* 즉각 반응하는 macOS 플로팅 툴팁 (아이콘·버튼에 마우스 올리면 140ms 만에 말풍선 표시) */
+(() => {
+  const tip = document.createElement('div');
+  tip.className = 'mac-tip';
+  document.body.appendChild(tip);
+  let curEl = null, showT = null;
+
+  function hideTip() {
+    clearTimeout(showT);
+    curEl = null;
+    tip.classList.remove('show');
+  }
+
+  function showTipFor(el) {
+    const txt = el.dataset.tip || el.getAttribute('title');
+    if (!txt) return;
+    if (el.hasAttribute('title')) {
+      el.dataset.tip = txt;
+      el.removeAttribute('title'); // 기본 느린 윈도우 title 툴팁과 겹치지 않게!
+    }
+    tip.textContent = txt;
+    tip.classList.add('show');
+    const r = el.getBoundingClientRect();
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+    let top = r.top - th - 8;
+    if (top < 8) top = r.bottom + 8;
+    if (top + th > window.innerHeight - 8) top = Math.max(8, window.innerHeight - th - 8);
+    tip.style.left = Math.round(left) + 'px';
+    tip.style.top = Math.round(top) + 'px';
+  }
+
+  document.addEventListener('pointerover', e => {
+    const target = e.target.closest('[data-tip], [title]');
+    if (!target || target === curEl) return;
+    // 파일명/카드 전체 title은 버튼·아이콘보다 덜 방해되도록 버튼/아이콘/컨트롤 우선
+    hideTip();
+    curEl = target;
+    const isIcon = target.matches('button, .iconbtn, .light, .hue-dot, .sdot, input, select, label');
+    showT = setTimeout(() => { if (curEl === target) showTipFor(target); }, isIcon ? 140 : 420);
+  });
+  document.addEventListener('pointerout', e => {
+    if (curEl && !curEl.contains(e.relatedTarget)) hideTip();
+  });
+  document.addEventListener('pointerdown', hideTip);
+  document.addEventListener('scroll', hideTip, true);
+})();
+
 /* 앱 부트스트랩 */
 async function boot() {
   const st = await api('get_state');

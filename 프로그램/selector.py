@@ -1176,6 +1176,8 @@ def analyze_batch(paths, mode='group', use_aes=False, deform_preset='auto', char
     for i, p in enumerate(paths):
         if cancel is not None and cancel.is_set():
             break
+        if not os.path.isfile(p):
+            continue
         ch = char_group_key(p)
         if ch not in resolved_chars:
             if ch in char_deforms and char_deforms[ch] in DEFORM_PRESETS and char_deforms[ch] != 'auto':
@@ -1189,6 +1191,9 @@ def analyze_batch(paths, mode='group', use_aes=False, deform_preset='auto', char
             it = score_image(p, use_aes=use_aes, deform_preset=eff_preset)
             it['char'] = ch
             items.append(it)
+        except FileNotFoundError:
+            # 분석 직전/도중에 _탈락 등으로 이동된 파일은 0점 깨진 카드로 넣지 않고 조용히 건너뜀
+            continue
         except Exception as e:
             items.append(dict(
                 path=p, name=os.path.basename(p), char=ch, has_face=False, face_box=None,

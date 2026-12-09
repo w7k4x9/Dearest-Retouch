@@ -3,6 +3,7 @@ window.CULL = (() => {
   let mode = 'group';      // 'group' | 'set'
   let data = null;         // 분석 결과
   let curGroupIdx = 0;
+  let hideDoneGroups = false; // 이미 선택한 그룹 숨기기 토글
   let setFilter = 'all';   // 'all' | 'bad' | 'warn' | 'good'
   let setChar = 'ALL';
   let picks = new Set();   // 통과/합격 경로
@@ -123,15 +124,19 @@ window.CULL = (() => {
       const ok = await ask('탈락 파일 이동', `탈락 표시된 ${bad.length}장을 각 폴더의 '_탈락' 폴더로 옮길까요?\n(실행취소로 언제든 되돌릴 수 있어요)`, { okText: `${bad.length}장 이동` });
       if (!ok) return;
       const r = await api('cull_move_rejected', bad);
+      if (!r || !r.ok) { toast((r && r.why) || '이동 실패', 'bad'); return; }
       APP.sources = r.sources;
       $('#btnCullUndoMove').classList.toggle('hidden', !r.can_undo);
-      bad.forEach(p => rejects.delete(p));
-      // 화면에서도 제거
+      const movedSet = new Set(r.moved_paths || bad);
+      movedSet.forEach(p => { rejects.delete(p); picks.delete(p); refs.delete(p); });
+      // 화면에서도 이동된 파일 즉시 제거 + 이미 정리 끝난 그룹 건너뛰고 미완료 그룹으로 바로 이동!
       if (data) {
-        const movedSet = new Set(bad);
         if (data.mode === 'group') {
           data.groups.forEach(g => { g.items = g.items.filter(it => !movedSet.has(it.path)); g.count = g.items.length; });
           data.groups = data.groups.filter(g => g.count > 0);
+          // 이동 후에도 남은 미완료(미선택) 그룹으로 자동 포커스!
+          const nextTodo = findNextUndecidedGroup(-1);
+          curGroupIdx = nextTodo >= 0 ? nextTodo : Math.min(curGroupIdx, Math.max(0, data.groups.length - 1));
         } else {
           data.items = data.items.filter(it => !movedSet.has(it.path));
         }
@@ -310,6 +315,21 @@ window.CULL = (() => {
     updateFooter();
   }
 
+  function isGroupDone(g) {
+    if (!g || !g.items || !g.items.length) return true;
+    return g.items.some(it => picks.has(it.path)) || g.items.every(it => rejects.has(it.path));
+  }
+
+  function findNextUndecidedGroup(fromIdx) {
+    const groups = (data && data.groups) || [];
+    if (!groups.length) return -1;
+    for (let step = 1; step <= groups.length; step++) {
+      const idx = (fromIdx + step + groups.length) % groups.length;
+      if (!isGroupDone(groups[idx])) return idx;
+    }
+    return -1;
+  }
+
   /* 갈래 1: 같은 장면 후보끼리 비교 */
   function renderGroupMode() {
     if ($('#cullBulkSec')) $('#cullBulkSec').classList.remove('hidden');
@@ -317,31 +337,36 @@ window.CULL = (() => {
     rail.classList.remove('hidden');
     const groups = data.groups || [];
     if (!groups.length) {
-      $('#cullGrid').innerHTML = '<div class="muted">표시할 그룹이 없어요.</div>';
+      $('#cullGrid').innerHTML = '<div class="muted" style="padding:24px;">표시할 그룹이 없어요.</div>';
       return;
     }
     if (curGroupIdx >= groups.length) curGroupIdx = 0;
 
-    // 왼쪽 그룹 레일
+    // 왼쪽 그룹 레일 (미완료만 보기 지원 + 완료된 그룹 확실히 구분)
     rail.innerHTML = '';
     let doneN = 0;
     groups.forEach((g, idx) => {
       const hasPick = g.items.some(it => picks.has(it.path));
       const allRej = g.items.length > 0 && g.items.every(it => rejects.has(it.path));
-      if (hasPick || allRej) doneN++;
+      const done = hasPick || allRej;
+      if (done) doneN++;
+      if (hideDoneGroups && done && idx !== curGroupIdx) return;
       const el = document.createElement('div');
-      el.className = 'cg-item' + (idx === curGroupIdx ? ' active' : '') + ((hasPick || allRej) ? ' done' : '');
-      const stTxt = hasPick ? '선택됨' : (allRej ? '전체 탈락' : '');
+      el.className = 'cg-item' + (idx === curGroupIdx ? ' active' : '') + (done ? ' done' : '');
+      const stTxt = hasPick ? '완료' : (allRej ? '전체 탈락' : '미정');
       el.innerHTML = `
         <div class="cg-name" title="${g.key}">${g.key}</div>
-        <div class="cg-meta"><span>${g.count}장 · 1위 ${g.best_score}점</span><span>${stTxt}</span></div>
+        <div class="cg-meta"><span>${g.count}장 · 1위 ${g.best_score}점</span><span style="${done ? 'color:var(--good-tx);font-weight:600;' : ''}">${stTxt}</span></div>
       `;
       el.onclick = () => { curGroupIdx = idx; renderGroupMode(); };
       rail.appendChild(el);
     });
+    const actRail = rail.querySelector('.cg-item.active');
+    if (actRail) actRail.scrollIntoView({ block: 'nearest' });
 
     const g = groups[curGroupIdx];
-    // Shift+클릭 범위 선택 & 우측 커트라인/전체 탈락이 현재 그룹에 바로 동작하도록 연결!
+    const gDone = isGroupDone(g);
+    const remainN = groups.length - doneN;
     lastFiltered = g.items || [];
     lastClickedIdx = -1;
     if (window.syncRangeFill) window.syncRangeFill($('#setCutRange'));
@@ -349,27 +374,42 @@ window.CULL = (() => {
 
     $('#cullSubLeft').innerHTML = `
       <strong>${g.key}</strong>
-      <span class="muted">(${curGroupIdx + 1} / ${groups.length} · 정리 ${doneN}/${groups.length})</span>
+      <span class="muted">(${curGroupIdx + 1}/${groups.length} · 남은 미정 ${remainN}개${gDone ? ' · 이미 완료된 그룹' : ''})</span>
     `;
     $('#cullSubRight').innerHTML = `
-      <button class="btn btn-bad btn-sm" id="cgRejectAll" title="이 장면 후보 ${g.count}장을 한 번에 모두 탈락하고 다음 그룹으로 이동 (X)">이 그룹 전체 탈락</button>
-      <button class="btn btn-sm" id="cgAutoAll" title="모든 그룹의 AI 1위만 합격, 나머지는 자동 탈락">전체 1위 자동 픽</button>
-      <button class="btn btn-sm" id="cgPrev">이전</button>
-      <button class="btn btn-sm" id="cgNext">다음</button>
+      <button class="btn btn-sm ${hideDoneGroups ? 'btn-primary' : ''}" id="cgHideDone" data-tip="이미 고른 그룹은 왼쪽 목록에서 숨기고 미정 그룹만 봅니다">미정만 보기 (${remainN})</button>
+      <button class="btn btn-bad btn-sm" id="cgRejectAll" data-tip="이 장면 후보 ${g.count}장을 한 번에 모두 탈락하고 다음 미정 그룹으로 이동 (X)">이 그룹 전체 탈락</button>
+      <button class="btn btn-sm" id="cgAutoAll" data-tip="아직 안 고른 그룹들의 AI 1위만 자동 합격, 나머지는 탈락">미정 1위 자동 픽</button>
+      <button class="btn btn-sm" id="cgPrev" data-tip="이전 그룹 (←)">이전</button>
+      <button class="btn btn-sm" id="cgNext" data-tip="다음 미정 그룹 (→)">다음</button>
     `;
+    $('#cgHideDone').onclick = () => {
+      hideDoneGroups = !hideDoneGroups;
+      if (hideDoneGroups && isGroupDone(groups[curGroupIdx])) {
+        const nxt = findNextUndecidedGroup(curGroupIdx);
+        if (nxt >= 0) curGroupIdx = nxt;
+      }
+      renderGroupMode();
+    };
     $('#cgPrev').onclick = () => { curGroupIdx = (curGroupIdx - 1 + groups.length) % groups.length; renderGroupMode(); };
-    $('#cgNext').onclick = () => { curGroupIdx = (curGroupIdx + 1) % groups.length; renderGroupMode(); };
+    $('#cgNext').onclick = () => {
+      const nxt = hideDoneGroups ? findNextUndecidedGroup(curGroupIdx) : -1;
+      curGroupIdx = nxt >= 0 ? nxt : ((curGroupIdx + 1) % groups.length);
+      renderGroupMode();
+    };
     $('#cgRejectAll').onclick = () => rejectWholeGroup(g);
     $('#cgAutoAll').onclick = () => {
+      let nFilled = 0;
       groups.forEach(gr => {
-        if (!gr.items.length) return;
+        if (!gr.items.length || isGroupDone(gr)) return;
         picks.add(gr.items[0].path);
         rejects.delete(gr.items[0].path);
         gr.items.slice(1).forEach(it => { rejects.add(it.path); picks.delete(it.path); });
+        nFilled++;
       });
       renderGroupMode();
       updateFooter();
-      toast(`전체 ${groups.length}개 그룹의 1위만 남기고 나머지는 자동 탈락했어요`, 'good');
+      toast(nFilled ? `남은 미정 ${nFilled}개 그룹의 1위를 자동 선택했어요` : '이미 모든 그룹이 정리돼 있어요', 'good');
     };
 
     const faceZoom = $('#cullFaceZoom').checked;
@@ -386,14 +426,23 @@ window.CULL = (() => {
     });
   }
 
+  function advanceToNextUndecided() {
+    const nxt = findNextUndecidedGroup(curGroupIdx);
+    if (nxt >= 0) {
+      curGroupIdx = nxt;
+      return true;
+    }
+    toast('모든 그룹 정리가 끝났어요! 오른쪽 아래에서 [_탈락 이동] 또는 [보정으로 넘기기]를 누르세요.', 'good');
+    return false;
+  }
+
   function rejectWholeGroup(g) {
     if (!g || !g.items.length) return;
     g.items.forEach(it => { rejects.add(it.path); picks.delete(it.path); });
-    const groups = data.groups || [];
-    if (curGroupIdx + 1 < groups.length) curGroupIdx++;
+    const movedNext = advanceToNextUndecided();
     renderGroupMode();
     updateFooter();
-    toast(`'${g.key}' ${g.items.length}장 전체 탈락 → 다음 그룹`, 'good');
+    if (movedNext) toast(`'${g.key}' ${g.items.length}장 전체 탈락 → 다음 미정 그룹`, 'good');
   }
 
   async function pickOneInGroup(g, winPath) {
@@ -401,11 +450,8 @@ window.CULL = (() => {
     g.items.forEach(it => {
       if (it.path !== winPath) { rejects.add(it.path); picks.delete(it.path); }
     });
-    // 1위 픽을 긍정 피드백으로 가볍게 학습 (선택)
     api('cull_feedback', winPath, 'good').then(r => { if (r.ok) api('cull_status').then(renderProfilePill); });
-    // 자동으로 다음 미확정 그룹으로 이동
-    const groups = data.groups || [];
-    if (curGroupIdx + 1 < groups.length) curGroupIdx++;
+    advanceToNextUndecided();
     renderGroupMode();
     updateFooter();
   }
