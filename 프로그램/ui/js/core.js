@@ -311,56 +311,81 @@ document.addEventListener('click', e => {
   inp.onblur = () => commit(true);
 });
 
-/* 소스 목록 렌더 & 파일 동기화 */
+/* 소스 목록 렌더 & 파일 동기화 (macOS Finder 스타일 — 파란 체크박스 벽 제거, 호버 시 포함/제외·삭제 아이콘) */
+const SVG_ALL = '<svg class="src-ic" width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="2.5" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="2" y="9.5" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9.5" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.35"/></svg>';
 const SVG_FOLDER = '<svg class="src-ic" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2A1.4 1.4 0 0 1 3.2 2.8h3.1l1.4 1.6h5.1a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H3.2a1.4 1.4 0 0 1-1.4-1.4V4.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
 const SVG_FILE = '<svg class="src-ic" width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="3" y="2" width="10" height="12" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 6h5M5.5 9h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
+const SVG_EYE = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4S1.5 8 1.5 8z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.35"/></svg>';
+const SVG_EYE_OFF = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 2l12 12M6.3 6.4a2 2 0 0 0 2.8 2.8M3.7 5.2C2.3 6.4 1.5 8 1.5 8s2.4 4 6.5 4c1.2 0 2.3-.3 3.2-.8M12.5 10.6C13.8 9.4 14.5 8 14.5 8s-2.4-4-6.5-4c-.7 0-1.4.1-2 .3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SVG_X = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
 function renderSources() {
   const list = $('#srcList');
   const srcs = APP.sources || [];
   let totalAll = 0, totalAct = 0;
   srcs.forEach(s => { if (s.on) { totalAll += s.count; totalAct += s.active_count; } });
-  $('#sideTotal').textContent = totalAct === totalAll ? `${totalAll}장` : `${totalAct}/${totalAll}장`;
+  $('#sideTotal').textContent = srcs.length
+    ? (totalAct === totalAll ? `총 ${totalAll.toLocaleString()}장` : `${totalAct.toLocaleString()} / ${totalAll.toLocaleString()}장`)
+    : '0장';
 
-  const activeSrc = srcs.find(s => s.id === APP.activeSid) || srcs.find(s => s.on) || srcs[0];
-  if ($('#ttlName')) $('#ttlName').textContent = activeSrc ? activeSrc.name : '보정 작업실';
+  const activeSrc = srcs.find(s => s.id === APP.activeSid) || null;
+  if ($('#ttlName')) {
+    $('#ttlName').textContent = activeSrc ? activeSrc.name : (srcs.length > 1 ? '전체 폴더' : (srcs[0]?.name || '보정 작업실'));
+  }
   if ($('#ttlSub')) {
     $('#ttlSub').textContent = srcs.length
-      ? `${srcs.length}개 항목 · ${totalAct === totalAll ? totalAll + '장' : totalAct + '/' + totalAll + '장'}`
+      ? `${srcs.length}개 항목 · ${totalAct === totalAll ? totalAll.toLocaleString() + '장' : totalAct.toLocaleString() + '/' + totalAll.toLocaleString() + '장'}`
       : '폴더를 추가해 주세요';
   }
 
   const nExcl = APP.excluded.size;
   $('#exclRow').classList.toggle('hidden', nExcl === 0);
-  $('#exclInfo').textContent = `셀렉 제외 ${nExcl}장`;
+  $('#exclInfo').textContent = `제외됨 ${nExcl}장`;
 
   if (!srcs.length) {
-    list.innerHTML = '';
+    list.innerHTML = '<div class="sb-empty-hint">폴더나 이미지를 끌어다 놓거나<br>위의 + 버튼으로 추가하세요</div>';
     return;
   }
   list.innerHTML = '';
+
+  if (srcs.length > 1) {
+    const allRow = document.createElement('div');
+    allRow.className = 'src-item' + (APP.activeSid === null ? ' active' : '');
+    const allCt = totalAct === totalAll ? `${totalAll}` : `${totalAct}/${totalAll}`;
+    allRow.innerHTML = `${SVG_ALL}<span class="src-name">전체 폴더</span><span class="src-ct">${allCt}</span>`;
+    allRow.onclick = async () => {
+      APP.activeSid = null;
+      renderSources();
+      if (window.RETOUCH) window.RETOUCH.syncFolderScope();
+      await refreshFiles(null);
+    };
+    list.appendChild(allRow);
+  }
+
   srcs.forEach(s => {
     const el = document.createElement('div');
     el.className = 'src-item' + (APP.activeSid === s.id ? ' active' : '') + (s.on ? '' : ' off');
     const countTxt = s.active_count === s.count ? `${s.count}` : `${s.active_count}/${s.count}`;
     el.innerHTML = `
-      <input type="checkbox" ${s.on ? 'checked' : ''}>
       ${s.kind === 'files' ? SVG_FILE : SVG_FOLDER}
       <span class="src-name" title="${s.path}">${s.name}</span>
       ${s.cfg ? `<span class="src-cfg-tag">${s.cfg.preset || '개별'}</span>` : ''}
       <span class="src-ct">${countTxt}</span>
-      <button class="src-del" title="목록에서 빼기">×</button>
+      <div class="src-row-acts">
+        <button class="src-mini-btn" data-act="toggle" data-tip="${s.on ? '작업에서 잠시 제외' : '작업에 다시 포함'}">${s.on ? SVG_EYE : SVG_EYE_OFF}</button>
+        <button class="src-mini-btn del" data-act="del" data-tip="목록에서 빼기">${SVG_X}</button>
+      </div>
     `;
-    el.querySelector('input').onclick = async e => {
+    el.querySelector('[data-act="toggle"]').onclick = async e => {
       e.stopPropagation();
-      APP.sources = await api('toggle_source', s.id, e.target.checked);
-      await refreshFiles();
+      APP.sources = await api('toggle_source', s.id, !s.on);
+      await refreshFiles(APP.activeSid);
     };
-    el.querySelector('.src-del').onclick = async e => {
+    el.querySelector('[data-act="del"]').onclick = async e => {
       e.stopPropagation();
       APP.sources = await api('remove_source', s.id);
-      if (APP.activeSid === s.id) APP.activeSid = APP.sources[0]?.id || null;
-      await refreshFiles();
+      if (APP.activeSid === s.id) APP.activeSid = null;
+      await refreshFiles(APP.activeSid);
     };
     el.onclick = async () => {
       APP.activeSid = s.id;
@@ -518,6 +543,15 @@ $('#btnClearExcl').onclick = async () => {
   toast('제외된 파일을 모두 다시 포함했어요');
 };
 $('#btnToggleSide').onclick = () => $('#sidebar').classList.toggle('collapsed');
+
+/* macOS 환경 설정 시트 (하위 폴더 포함 · 그래픽카드 가속) */
+if ($('#btnAppPrefs')) {
+  const closePrefs = () => $('#prefsScrim').classList.remove('show');
+  $('#btnAppPrefs').onclick = () => $('#prefsScrim').classList.add('show');
+  if ($('#btnPrefsClose')) $('#btnPrefsClose').onclick = closePrefs;
+  if ($('#btnPrefsOk')) $('#btnPrefsOk').onclick = closePrefs;
+  if ($('#prefsScrim')) $('#prefsScrim').onclick = e => { if (e.target === $('#prefsScrim')) closePrefs(); };
+}
 
 window.onDropped = async paths => {
   $('#dropOv').classList.remove('show');
@@ -711,6 +745,12 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
     return;
   }
+  if (e.key === 'Escape') {
+    for (const id of ['#prefsScrim', '#exportScrim', '#renameScrim']) {
+      const el = $(id);
+      if (el && el.classList.contains('show')) { e.preventDefault(); el.classList.remove('show'); return; }
+    }
+  }
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !['checkbox', 'range', 'button'].includes(e.target.type))) return;
 
@@ -770,7 +810,7 @@ document.addEventListener('keyup', e => {
     // 파일명/카드 전체 title은 버튼·아이콘보다 덜 방해되도록 버튼/아이콘/컨트롤 우선
     hideTip();
     curEl = target;
-    const isIcon = target.matches('button, .iconbtn, .light, .hue-dot, .sdot, input, select, label');
+    const isIcon = target.matches('button, .iconbtn, .src-mini-btn, .light, .hue-dot, .sdot, input, select, label');
     showT = setTimeout(() => { if (curEl === target) showTipFor(target); }, isIcon ? 140 : 420);
   });
   document.addEventListener('pointerout', e => {

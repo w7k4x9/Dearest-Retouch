@@ -349,12 +349,16 @@ window.CULL = (() => {
       ? `<span>합격 <strong style="color:var(--good-tx)">${nP.toLocaleString()}장</strong> · 탈락 <strong style="color:var(--bad-tx)">${nR.toLocaleString()}장</strong></span>`
       : (hasFiles ? `<span>${APP.files.length.toLocaleString()}장 준비됨 · 분석을 시작하세요</span>` : '<span>폴더를 넣고 분석을 시작하세요</span>');
     const hasData = !!data;
+    const nBadItems = getBadItems().length;
+    const canUndo = !$('#btnCullUndoMove').classList.contains('hidden');
+    const showPost = nR > 0 || nBadItems > 0 || canUndo;
+    if ($('#cullPostBtns')) $('#cullPostBtns').classList.toggle('hidden', !showPost);
     $('#btnCullToRetouch').classList.toggle('hidden', !hasData && nP === 0);
     $('#btnCullToRetouch').disabled = (nP === 0 && nR === 0);
     $('#btnCullRun').textContent = hasData ? '다시 분석' : '내 안목으로 분석';
     $('#btnCullRun').classList.toggle('btn-primary', !hasData);
     $('#btnCullMoveBad').disabled = (nR === 0);
-    $('#btnCullExportTxt').disabled = getBadItems().length === 0;
+    $('#btnCullExportTxt').disabled = nBadItems === 0;
   }
 
   function renderView() {
@@ -768,6 +772,7 @@ window.CULL = (() => {
   function renderRawPreview() {
     if (data) return; // 분석 결과가 이미 있으면 그 화면 유지
     if (gridObs) { gridObs.disconnect(); gridObs = null; }
+    if ($('#cullBulkSec')) $('#cullBulkSec').classList.add('hidden');
     const files = APP.files || [];
     if (!files.length) {
       $('#cullGroupRail').classList.add('hidden');
