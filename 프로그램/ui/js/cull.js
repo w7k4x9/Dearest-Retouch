@@ -344,11 +344,12 @@ window.CULL = (() => {
   function updateFooter() {
     saveSessionSoon();
     const nP = picks.size, nR = rejects.size;
-    $('#cullSummary').innerHTML = data
+    const hasFiles = (APP.files || []).length > 0;
+    $('#cullSummary').innerHTML = (data || nP || nR)
       ? `<span>합격 <strong style="color:var(--good-tx)">${nP.toLocaleString()}장</strong> · 탈락 <strong style="color:var(--bad-tx)">${nR.toLocaleString()}장</strong></span>`
-      : '<span>폴더를 넣고 분석을 시작하세요</span>';
+      : (hasFiles ? `<span>${APP.files.length.toLocaleString()}장 준비됨 · 분석을 시작하세요</span>` : '<span>폴더를 넣고 분석을 시작하세요</span>');
     const hasData = !!data;
-    $('#btnCullToRetouch').classList.toggle('hidden', !hasData);
+    $('#btnCullToRetouch').classList.toggle('hidden', !hasData && nP === 0);
     $('#btnCullToRetouch').disabled = (nP === 0 && nR === 0);
     $('#btnCullRun').textContent = hasData ? '다시 분석' : '내 안목으로 분석';
     $('#btnCullRun').classList.toggle('btn-primary', !hasData);
@@ -752,5 +753,126 @@ window.CULL = (() => {
     markItem(path, 'good');
   }
 
-  return { init, onEnter: refreshCharBar, onFilesChanged: refreshCharBar, markItem, pickFromLightbox, onKeyDown };
+  const EMPTY_HTML = `
+    <div class="empty-drop-inner">
+      <svg class="empty-svg" width="52" height="52" viewBox="0 0 56 56" fill="none"><path d="M6 16a4 4 0 0 1 4-4h11l4 5h21a4 4 0 0 1 4 4v21a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M28 24v14M21 31h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <h2>날것 이미지 폴더를 끌어다 놓으세요</h2>
+      <p>색감을 빼고 얼굴·눈·데포르메만 평가해 베스트 컷을 고르거나 수준 이하를 솎아냅니다.</p>
+      <div class="acts">
+        <button class="btn btn-primary" onclick="document.getElementById('btnAddFolder').click()">폴더 선택…</button>
+        <button class="btn" onclick="document.getElementById('btnAddFiles').click()">파일 선택…</button>
+      </div>
+    </div>
+  `;
+
+  function renderRawPreview() {
+    if (data) return; // 분석 결과가 이미 있으면 그 화면 유지
+    if (gridObs) { gridObs.disconnect(); gridObs = null; }
+    const files = APP.files || [];
+    if (!files.length) {
+      $('#cullGroupRail').classList.add('hidden');
+      $('#cullSubbar').classList.add('hidden');
+      $('#cullGrid').classList.add('hidden');
+      $('#cullGrid').innerHTML = '';
+      $('#cullEmpty').innerHTML = EMPTY_HTML;
+      $('#cullEmpty').classList.remove('hidden');
+      updateFooter();
+      return;
+    }
+
+    // 파일 끌어다 놓으면 즉시 중앙에 사진 그리드 표시! (빈 드롭존 유지 버그 해결)
+    $('#cullEmpty').classList.add('hidden');
+    $('#cullGroupRail').classList.add('hidden');
+    $('#cullSubbar').classList.remove('hidden');
+    $('#cullGrid').classList.remove('hidden');
+    $('#cullSubLeft').innerHTML = `<strong>불러온 이미지 ${files.length.toLocaleString()}장</strong><span class="muted">분석 전 미리보기 · 바로 클릭해 크게 보거나 [내 안목으로 분석]을 누르세요</span>`;
+    $('#cullSubRight').innerHTML = `<button class="btn btn-primary btn-sm" id="btnQuickAnalyze">내 안목으로 분석</button>`;
+    $('#btnQuickAnalyze').onclick = runAnalyze;
+
+    lastFiltered = files.map(f => ({
+      path: f.path,
+      name: f.name,
+      thumb_url: f.thumb,
+      raw_url: f.raw,
+      face_url: f.thumb,
+      score: null,
+      tier: null,
+      reasons: [],
+    }));
+    lastClickedIdx = -1;
+    const grid = $('#cullGrid');
+    grid.innerHTML = '';
+    renderedCount = 0;
+    appendRawPage();
+    updateFooter();
+  }
+
+  function appendRawPage() {
+    const grid = $('#cullGrid');
+    const oldSent = $('#cullMoreSentinel');
+    if (oldSent) oldSent.remove();
+    const end = Math.min(lastFiltered.length, renderedCount + PAGE_SIZE);
+    const frag = document.createDocumentFragment();
+    for (let i = renderedCount; i < end; i++) {
+      const it = lastFiltered[i];
+      const isPicked = picks.has(it.path);
+      const isRej = rejects.has(it.path);
+      const card = document.createElement('div');
+      card.dataset.path = it.path;
+      card.dataset.tier = '';
+      card.className = 'cull-card' + (isPicked ? ' picked' : (isRej ? ' rejected' : ''));
+      card.innerHTML = `
+        <div class="cull-img-box full-mode">
+          <img src="${it.thumb_url}" loading="lazy" alt="">
+          <div class="cull-hover-acts">
+            <button type="button" data-act="nai" data-tip="이 이미지를 찐빠보정으로 열기">${SVG_WAND}</button>
+          </div>
+        </div>
+        <div class="cull-card-body">
+          <div class="cull-fname" title="${it.name}">${it.name}</div>
+          <div class="cull-card-acts">
+            <button class="btn ${isPicked ? 'btn-good' : ''} btn-sm" data-act="good" data-tip="합격 (Shift+클릭: 범위 선택)">합격</button>
+            <button class="btn ${isRej ? 'btn-bad' : ''} btn-sm" data-act="bad" data-tip="탈락 (Shift+클릭: 범위 선택)">탈락</button>
+          </div>
+        </div>
+      `;
+      card.querySelector('.cull-img-box').onclick = e => {
+        if (e.target.closest('.cull-hover-acts')) return;
+        openLightbox({ ...it, _fromCull: true, _isGroup: false });
+      };
+      card.querySelector('[data-act="good"]').onclick = e => markItem(it.path, 'good', e.shiftKey ? i : -1, i);
+      card.querySelector('[data-act="bad"]').onclick = e => markItem(it.path, 'bad', e.shiftKey ? i : -1, i);
+      card.querySelector('[data-act="nai"]').onclick = e => { e.stopPropagation(); jumpToNai(it.path); };
+      frag.appendChild(card);
+    }
+    grid.appendChild(frag);
+    renderedCount = end;
+
+    if (renderedCount < lastFiltered.length) {
+      const sent = document.createElement('div');
+      sent.id = 'cullMoreSentinel';
+      sent.style.cssText = 'grid-column:1 / -1;display:flex;justify-content:center;padding:14px;';
+      sent.innerHTML = `<button class="btn btn-sm">더 보기 (${renderedCount.toLocaleString()} / ${lastFiltered.length.toLocaleString()}장)</button>`;
+      sent.querySelector('button').onclick = appendRawPage;
+      grid.appendChild(sent);
+      if (!gridObs) {
+        gridObs = new IntersectionObserver(entries => {
+          if (entries.some(e => e.isIntersecting)) appendRawPage();
+        }, { root: $('#cullGridWrap'), rootMargin: '420px' });
+      }
+      gridObs.observe(sent);
+    }
+  }
+
+  function onFilesUpdated() {
+    refreshCharBar();
+    if (!APP.files || !APP.files.length) {
+      data = null;
+      renderRawPreview();
+    } else if (!data) {
+      renderRawPreview();
+    }
+  }
+
+  return { init, onEnter: onFilesUpdated, onFilesChanged: onFilesUpdated, markItem, pickFromLightbox, onKeyDown };
 })();

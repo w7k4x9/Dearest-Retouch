@@ -798,37 +798,19 @@ def _personal_classifier():
 
 # ------------------------------------------------------------------ 단장 얼굴 점수 계산
 def _load_score_cache():
+    """세션 메모리 캐시만 사용 (디스크 cull_cache.json 남기지 않음)."""
     global _score_cache
-    if _score_cache is not None:
-        return _score_cache
-    try:
-        if os.path.exists(SCORE_CACHE_FILE):
-            _score_cache = json.load(open(SCORE_CACHE_FILE, encoding='utf-8'))
-            if len(_score_cache) > 4000:
-                _score_cache = dict(list(_score_cache.items())[-2500:])
-            return _score_cache
-    except Exception:
-        pass
-    _score_cache = {}
+    if _score_cache is None:
+        _score_cache = {}
+    elif len(_score_cache) > 2500:
+        keys = list(_score_cache.keys())[-1500:]
+        _score_cache = {k: _score_cache[k] for k in keys}
     return _score_cache
 
 
 def save_score_cache():
-    if _score_cache is None:
-        return
-    try:
-        # 임베딩은 캐시에서 제외하지 않고 float16 대신 반올림 4자리로 컴팩트 보관
-        if len(_score_cache) > 3000:
-            keys = list(_score_cache.keys())[-2500:]
-            trimmed = {k: _score_cache[k] for k in keys}
-            _score_cache.clear()
-            _score_cache.update(trimmed)
-        tmp = SCORE_CACHE_FILE + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(_score_cache, f, ensure_ascii=False)
-        os.replace(tmp, SCORE_CACHE_FILE)
-    except Exception:
-        pass
+    """디스크에 점수 캐시 파일을 남기지 않음."""
+    return None
 
 
 def _file_sig(path):
