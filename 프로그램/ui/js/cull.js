@@ -37,6 +37,13 @@ window.CULL = (() => {
       };
     });
 
+    // 이전 세션에 저장해 둔 셀렉 합격/탈락 자동 복구
+    api('cull_load_session').then(s => {
+      if (!s) return;
+      (s.picks || []).forEach(p => picks.add(p));
+      (s.rejects || []).forEach(p => { if (!picks.has(p)) rejects.add(p); });
+    }).catch(() => {});
+
     $('#cullFaceZoom').onchange = () => renderView();
     $('#cullDeform').onchange = () => {
       if (data) toast('데포르메 기준 변경됨 — [다시 분석]을 누르면 반영돼요');
@@ -276,15 +283,23 @@ window.CULL = (() => {
     setFilter = 'all';
     setChar = 'ALL';
 
-    // 초기 자동 추천 세팅 (이미 선택/탈락해 둔 항목은 덮어쓰지 않음)
+    // 초기 자동 복구 (cull_feedback.json의 저장된 합격 101장 등 + 이전 세션 기록 자동 복원!)
+    let restoredGood = 0;
     if (res.mode === 'group') {
       res.groups.forEach(g => {
         if (!g.items.length) return;
-        g.items.forEach(it => {
-          if (picks.has(it.path) || rejects.has(it.path)) return;
-          if (it.user_label === 'good') picks.add(it.path);
-          else if (it.user_label === 'bad') rejects.add(it.path);
-        });
+        const savedGoods = g.items.filter(it => it.user_label === 'good' || picks.has(it.path));
+        if (savedGoods.length) {
+          savedGoods.forEach(it => { picks.add(it.path); rejects.delete(it.path); restoredGood++; });
+          // 이미 선택한 그룹의 나머지 후보는 자동으로 탈락 복원!
+          g.items.forEach(it => {
+            if (!picks.has(it.path)) rejects.add(it.path);
+          });
+        } else {
+          g.items.forEach(it => {
+            if (it.user_label === 'bad' && !picks.has(it.path)) rejects.add(it.path);
+          });
+        }
       });
       const firstTodo = findNextUndecidedGroup(-1);
       if (firstTodo >= 0) curGroupIdx = firstTodo;
@@ -298,8 +313,13 @@ window.CULL = (() => {
     if (res.feedback) {
       api('cull_status').then(renderProfilePill);
     }
+    saveSessionSoon();
     renderView();
-    toast(`${res.total}장 얼굴 분석 완료!`, 'good');
+    if (restoredGood > 0) {
+      toast(`${res.total}장 분석 완료 · 이전 선택 ${restoredGood}장 자동 복구됨!`, 'good');
+    } else {
+      toast(`${res.total}장 얼굴 분석 완료!`, 'good');
+    }
   };
 
   function getBadItems() {
@@ -313,7 +333,16 @@ window.CULL = (() => {
     return out;
   }
 
+  let _sessT = null;
+  function saveSessionSoon() {
+    clearTimeout(_sessT);
+    _sessT = setTimeout(() => {
+      api('cull_save_session', [...picks], [...rejects]).catch(() => {});
+    }, 300);
+  }
+
   function updateFooter() {
+    saveSessionSoon();
     const nP = picks.size, nR = rejects.size;
     $('#cullSummary').innerHTML = data
       ? `<span>합격 <strong style="color:var(--good-tx)">${nP.toLocaleString()}장</strong> · 탈락 <strong style="color:var(--bad-tx)">${nR.toLocaleString()}장</strong></span>`

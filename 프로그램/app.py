@@ -584,6 +584,19 @@ class Api:
         fb = selector.record_feedback(path, label)
         return dict(ok=True, feedback=fb)
 
+    def cull_save_session(self, picks_list, rejects_list):
+        """셀렉 합격/탈락 상태를 디스크(edits.json)에 자동 저장해 재시작해도 100% 복구."""
+        self._edits['cull_picks'] = list(picks_list or [])
+        self._edits['cull_rejects'] = list(rejects_list or [])
+        self._write_edits()
+        return True
+
+    def cull_load_session(self):
+        return dict(
+            picks=list(self._edits.get('cull_picks') or []),
+            rejects=list(self._edits.get('cull_rejects') or []),
+        )
+
     def cull_rebuild_profile(self):
         """7~12월 '이미지\\업로드용' 기준으로 안목 프로필 재학습."""
         if self._culling or self._running:
