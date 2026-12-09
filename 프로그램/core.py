@@ -52,6 +52,7 @@ PRESETS = {
                     shadow_hue=math.degrees(math.atan2(-5.0, -1.25)) % 360, shadow_amt=math.hypot(5.0, 1.25)),
     '옐로 뉴트럴': dict(BASE, tint_hue=95.0, tint_amt=5.0, shadow_hue=60.0, shadow_amt=1.5, hi_roll=0.025),
     '핑크 뉴트럴': dict(BASE, tint_hue=345.0, tint_amt=5.0, shadow_hue=310.0, shadow_amt=3.0),
+    '그린 뉴트럴': dict(BASE, tint_hue=150.0, tint_amt=5.0, shadow_hue=175.0, shadow_amt=2.5),
     '보정 없음': dict(sat=1.0, strong=1.0, knee=12.0, contrast=1.0, matte=0.0, hi_roll=0.0, bright=0.0, mix=1.0,
                    tint_hue=270.0, tint_amt=0.0, shadow_hue=270.0, shadow_amt=0.0, **FILM0),
     # 그린 네온 필름: 형광등 같은 황록빛 중간톤, 청록 그림자, 눌린 검정, 네온은 살리고, 붉게 번지는 빛, 거친 입자
@@ -487,7 +488,11 @@ class Engine:
                 stats['eta'] = el / work * (total - n) if stats['done'] else None
                 on_progress(dict(stats, n=n, elapsed=el))
 
+        skip_done = bool(opts.get('skip_done', False))
+
         def already_done(src, dst):
+            if not skip_done:
+                return False
             if mode == 'inplace':
                 bk = os.path.join(os.path.dirname(src), '이전', version, os.path.basename(src))
                 return os.path.exists(bk) and not _same_file(src, bk)

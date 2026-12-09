@@ -403,7 +403,14 @@ class Api:
         return out
 
     def suggest_version(self, recursive=True):
-        roots = [s['path'] for s in self._sources if s['on'] and not s.get('virtual')]
+        roots = []
+        for s in self._sources:
+            if not s['on']:
+                continue
+            if s.get('virtual'):
+                roots.extend(s.get('files') or [])
+            else:
+                roots.append(s['path'])
         return core.next_version(roots, recursive) if roots else '1.0.0'
 
     def thumb(self, path):
@@ -826,7 +833,12 @@ class Api:
         gen = self._pgen
         try:
             with self._prev_lock:
-                if path not in self._prev:
+                try:
+                    _fst = os.stat(path)
+                    _sig = (_fst.st_mtime_ns, _fst.st_size)
+                except OSError:
+                    _sig = None
+                if path not in self._prev or self._prev[path].get('sig') != _sig:
                     im = ImageOps.exif_transpose(Image.open(path)).convert('RGB')
                     W, H = im.size
                     if W > PREV_W:
@@ -834,6 +846,7 @@ class Api:
                     while len(self._prev) >= 6:
                         self._prev.popitem(last=False)
                     self._prev[path] = dict(
+                        sig=_sig,
                         rgb=np.asarray(im, np.float32) / 255.0,
                         before=self._srv.url_raw(path, PREV_W),
                         size=(W, H),
@@ -1171,6 +1184,8 @@ class Api:
         except Exception as e:
             self._push('onFinished', dict(error=str(e), trace=traceback.format_exc()))
         finally:
+            with self._prev_lock:
+                self._prev.clear()
             self._running = False
 
     def _run(self, jobs, params, opts):
@@ -1198,6 +1213,8 @@ class Api:
         except Exception as e:
             self._push('onFinished', dict(error=str(e), trace=traceback.format_exc()))
         finally:
+            with self._prev_lock:
+                self._prev.clear()
             self._running = False
 
     def cancel(self):

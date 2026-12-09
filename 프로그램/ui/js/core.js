@@ -732,6 +732,10 @@ window.onFinished = st => {
   bClose.className = 'btn'; bClose.textContent = '닫기';
   bClose.onclick = () => $('#runScrim').classList.remove('show');
   foot.appendChild(bClose);
+  if (window.RETOUCH) {
+    if (window.RETOUCH.refreshVersion) window.RETOUCH.refreshVersion();
+    if (APP.tab === 'retouch' && APP.curPath) window.RETOUCH.selectPath(APP.curPath);
+  }
 };
 
 /* 전역 키보드 단축키 (INPUT/TEXTAREA/SELECT 완벽 가드!) */

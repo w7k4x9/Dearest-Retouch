@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>보정 작업실</title>
-<link rel="stylesheet" href="styles.css?v=220">
+<link rel="stylesheet" href="styles.css?v=221">
 </head>
 <body>
 <div class="app">
@@ -46,7 +46,7 @@
         </button>
       </div>
       <div class="sb-foot-bar">
-        <span class="tiny" id="verPill">v2.2.0</span>
+        <span class="tiny" id="verPill">v2.2.1</span>
         <button class="uppill hidden" id="btnUpdate">업데이트</button>
       </div>
     </div>
@@ -849,9 +849,13 @@
         <span><strong>2배 AI 확대</strong> (Real-ESRGAN)</span>
         <input type="checkbox" class="sw-inp" id="optUpscale" checked>
       </div>
-      <div class="row-between">
+      <div class="set-row">
         <span class="muted">가로 2000px 이상은 확대 건너뛰기</span>
         <input type="checkbox" class="sw-inp" id="optSkipBig" checked>
+      </div>
+      <div class="set-row">
+        <span class="muted" data-tip="켜면 이미 결과/백업이 있는 파일은 다시 처리하지 않고 건너뜁니다">이미 처리된 장 건너뛰기</span>
+        <input type="checkbox" class="sw-inp" id="optSkipDone">
       </div>
       <hr class="sep-line">
       <div class="seg full" id="optModeSeg">
@@ -926,12 +930,12 @@
 <div class="grip-b" data-grip="b"></div>
 <div class="grip-br" data-grip="br"></div>
 
-<script src="js/core.js?v=220"></script>
-<script src="js/cull.js?v=220"></script>
-<script src="js/liquify.js?v=220"></script>
-<script src="js/nai.js?v=220"></script>
-<script src="js/retouch.js?v=220"></script>
-<script src="js/crop.js?v=220"></script>
-<script src="js/review.js?v=220"></script>
+<script src="js/core.js?v=221"></script>
+<script src="js/cull.js?v=221"></script>
+<script src="js/liquify.js?v=221"></script>
+<script src="js/nai.js?v=221"></script>
+<script src="js/retouch.js?v=221"></script>
+<script src="js/crop.js?v=221"></script>
+<script src="js/review.js?v=221"></script>
 </body>
 </html>

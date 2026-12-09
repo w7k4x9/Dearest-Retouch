@@ -21,7 +21,7 @@ window.RETOUCH = (() => {
   };
   let colors = {};
   let curChar = null;
-  let opts = { upscale: true, skip_w: 2000, mode: 'new', out_dir: null, version: '1.0.0' };
+  let opts = { upscale: true, skip_w: 2000, skip_done: false, mode: 'new', out_dir: null, version: '1.0.0' };
   let viewMode = 'split';
   let zoomer = null;
   let natW = 0;
@@ -31,8 +31,8 @@ window.RETOUCH = (() => {
 
   const SWATCHES = {
     '보정 없음': '#b0b3b8', '싱그러운 캠퍼스': '#38bdf8',
-    '블루 뉴트럴': '#6c8ebf', '옐로 뉴트럴': '#d6b656', '핑크 뉴트럴': '#d5a6bd',
-    '그린 네온 필름': '#34d399', '라벤더 소프트': '#9486ff',
+    '블루 뉴트럴': '#6c8ebf', '옐로 뉴트럴': '#d6b656', '핑크 뉴트럴': '#d5a6bd', '그린 뉴트럴': '#4ade80',
+    '그린 네온 필름': '#10b981', '라벤더 소프트': '#9486ff',
     '맑은 블루': '#60a5fa', '로즈 퍼플 비네팅': '#c084fc', '흐린 라벤더': '#a78bfa',
     '코발트 하이콘': '#3b82f6', '저채도 블루그레이': '#64748b',
   };
@@ -95,6 +95,7 @@ window.RETOUCH = (() => {
     if (last.opts) {
       opts.upscale = last.opts.upscale !== false;
       opts.skip_w = last.opts.skip_w ?? 2000;
+      opts.skip_done = !!last.opts.skip_done;
       opts.mode = last.opts.mode || 'new';
       opts.out_dir = last.opts.out_dir || null;
       opts.version = last.opts.version || '1.0.0';
@@ -443,6 +444,7 @@ window.RETOUCH = (() => {
     $('#btnExportCfg').onclick = async () => {
       $('#optUpscale').checked = !!opts.upscale;
       $('#optSkipBig').checked = !!opts.skip_w;
+      if ($('#optSkipDone')) $('#optSkipDone').checked = !!opts.skip_done;
       $$('#optModeSeg button').forEach(b => b.classList.toggle('active', b.dataset.m === opts.mode));
       $('#optNewBox').classList.toggle('hidden', opts.mode !== 'new');
       $('#optInplaceBox').classList.toggle('hidden', opts.mode !== 'inplace');
@@ -468,6 +470,7 @@ window.RETOUCH = (() => {
     const closeExp = () => {
       opts.upscale = $('#optUpscale').checked;
       opts.skip_w = $('#optSkipBig').checked ? 2000 : 0;
+      opts.skip_done = $('#optSkipDone') ? $('#optSkipDone').checked : false;
       opts.version = $('#optVer').value.trim() || '1.0.0';
       $('#exportScrim').classList.remove('show');
       renderExportPills();
@@ -577,9 +580,22 @@ window.RETOUCH = (() => {
     schedulePreview(false);
   }
 
+  async function refreshVersion() {
+    if (opts.mode !== 'inplace') return;
+    try {
+      const v = await api('suggest_version', APP.recursive);
+      if (v) {
+        opts.version = v;
+        if ($('#optVer')) $('#optVer').value = v;
+        renderExportPills();
+      }
+    } catch (_) {}
+  }
+
   async function startBatch() {
     const activeN = APP.files.filter(f => !APP.excluded.has(f.path)).length;
     if (!activeN) return;
+    if (opts.mode === 'inplace') await refreshVersion();
     const modeDesc = opts.mode === 'inplace'
       ? `원본 덮어쓰기 (각 폴더 이전\\${opts.version}에 자동 백업)`
       : (opts.out_dir ? `저장 위치: ${opts.out_dir}` : '새 폴더(폴더명_보정)에 저장');
@@ -619,8 +635,9 @@ window.RETOUCH = (() => {
 
   return {
     init,
-    onEnter: () => { syncFolderScope(); updateBatchButton(); selectPath(APP.curPath); },
-    onFilesChanged: () => { syncFolderScope(); updateBatchButton(); if (APP.tab === 'retouch') selectPath(APP.curPath); },
+    onEnter: () => { syncFolderScope(); updateBatchButton(); refreshVersion(); selectPath(APP.curPath); },
+    onFilesChanged: () => { syncFolderScope(); updateBatchButton(); refreshVersion(); if (APP.tab === 'retouch') selectPath(APP.curPath); },
+    refreshVersion,
     selectPath,
     syncFolderScope,
     updateBatchButton,
