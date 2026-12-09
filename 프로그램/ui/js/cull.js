@@ -38,8 +38,16 @@ window.CULL = (() => {
     });
 
     $('#cullFaceZoom').onchange = () => renderView();
-    $('#cullDeform').onchange = () => { if (data) runAnalyze(); };
-    $('#btnCullRun').onclick = runAnalyze;
+    $('#cullDeform').onchange = () => {
+      if (data) toast('데포르메 기준 변경됨 — [다시 분석]을 누르면 반영돼요');
+    };
+    $('#btnCullRun').onclick = async () => {
+      if (data) {
+        const ok = await ask('다시 분석', '지금 설정으로 다시 채점할까요?\n(이미 선택·탈락해 둔 항목은 그대로 유지됩니다)', { okText: '다시 분석' });
+        if (!ok) return;
+      }
+      runAnalyze();
+    };
     $('#btnCullStop').onclick = () => api('cull_cancel');
 
     // 인스펙터 일괄 정리 도구 바인딩
@@ -204,8 +212,7 @@ window.CULL = (() => {
         const v = sel.value;
         charDeforms[info.char] = v;
         await api('cull_set_char_deform', info.char, v);
-        toast(`${info.char} → ${BUCKET_SHORT[v]} 저장됨`, 'good');
-        if (data) runAnalyze();
+        toast(`${info.char} → ${BUCKET_SHORT[v]} 저장됨` + (data ? ' ([다시 분석] 시 반영)' : ''), 'good');
       };
       bar.appendChild(row);
     });
@@ -249,25 +256,41 @@ window.CULL = (() => {
       toast('분석 오류: ' + res.error, 'bad');
       return;
     }
+    const prevPicks = new Set(picks);
+    const prevRejects = new Set(rejects);
+    const validPaths = new Set();
+    if (res.mode === 'group') {
+      (res.groups || []).forEach(g => (g.items || []).forEach(it => validPaths.add(it.path)));
+    } else {
+      (res.items || []).forEach(it => validPaths.add(it.path));
+    }
+
     data = res;
     picks.clear();
     rejects.clear();
+    // 기존에 선택/탈락해 둔 기록은 사라지지 않게 그대로 보존!
+    prevPicks.forEach(p => { if (validPaths.has(p)) picks.add(p); });
+    prevRejects.forEach(p => { if (validPaths.has(p) && !picks.has(p)) rejects.add(p); });
+
     curGroupIdx = 0;
     setFilter = 'all';
     setChar = 'ALL';
 
-    // 초기 자동 추천 세팅
+    // 초기 자동 추천 세팅 (이미 선택/탈락해 둔 항목은 덮어쓰지 않음)
     if (res.mode === 'group') {
       res.groups.forEach(g => {
         if (!g.items.length) return;
-        // 다중 후보 그룹은 1위를 기본 추천(확정 전)하되, 이미 유저가 피드백 남긴 건 반영
         g.items.forEach(it => {
+          if (picks.has(it.path) || rejects.has(it.path)) return;
           if (it.user_label === 'good') picks.add(it.path);
           else if (it.user_label === 'bad') rejects.add(it.path);
         });
       });
+      const firstTodo = findNextUndecidedGroup(-1);
+      if (firstTodo >= 0) curGroupIdx = firstTodo;
     } else {
       res.items.forEach(it => {
+        if (picks.has(it.path) || rejects.has(it.path)) return;
         if (it.user_label === 'bad' || (!it.user_label && it.tier === 'bad')) rejects.add(it.path);
         else if (it.user_label === 'good' || (!it.user_label && it.tier === 'good')) picks.add(it.path);
       });
@@ -631,9 +654,19 @@ window.CULL = (() => {
     card.querySelector('[data-act="bad"]').onclick = e => markItem(it.path, 'bad', e.shiftKey ? listIdx : -1, listIdx);
     card.querySelector('[data-act="ref"]').onclick = e => {
       e.stopPropagation();
-      if (refs.has(it.path)) { refs.delete(it.path); toast('기준 얼굴 고정 해제 (재계산 중…)'); }
-      else { refs.add(it.path); toast('기준 얼굴로 고정했어요. 이 데포르메 기준으로 다시 비교합니다.', 'good'); }
-      runAnalyze();
+      const btn = e.currentTarget;
+      const box = btn.closest('.cull-hover-acts');
+      if (refs.has(it.path)) {
+        refs.delete(it.path);
+        btn.classList.remove('active');
+        if (box) box.classList.remove('pinned');
+        toast('기준 얼굴 고정 해제 ([다시 분석] 누르면 반영)');
+      } else {
+        refs.add(it.path);
+        btn.classList.add('active');
+        if (box) box.classList.add('pinned');
+        toast('기준 얼굴로 고정했어요. 원할 때 [다시 분석]을 누르세요.', 'good');
+      }
     };
     card.querySelector('[data-act="nai"]').onclick = e => { e.stopPropagation(); jumpToNai(it.path); };
     return card;
