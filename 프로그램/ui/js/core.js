@@ -211,7 +211,7 @@ window.jumpToNai = jumpToNai;
 
 $$('#mainNav .nav-tab').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
 
-/* macOS 파란 슬라이더 채움(--p) 자동 동기화 */
+/* macOS 파란 슬라이더 채움(--p) 자동 동기화 + 수치 클릭 시 숫자 직접 입력 (99% 같은 미세 조정 지원!) */
 function syncRangeFill(el) {
   if (!el || el.type !== 'range') return;
   const mn = parseFloat(el.min || 0), mx = parseFloat(el.max || 100), v = parseFloat(el.value || 0);
@@ -224,6 +224,83 @@ function syncAllRangeFills() {
 window.syncRangeFill = syncRangeFill;
 window.syncAllRangeFills = syncAllRangeFills;
 document.addEventListener('input', e => { if (e.target && e.target.type === 'range') syncRangeFill(e.target); });
+
+/* 모든 슬라이더 수치(.sl-val 또는 #setCutVal)를 클릭하면 숫자로 직접 입력 가능 */
+function findLinkedRange(valEl) {
+  // 1) 같은 .sl-row 안의 range
+  const slRow = valEl.closest('.sl-row');
+  if (slRow) {
+    const r = slRow.querySelector('input[type="range"]');
+    if (r) return r;
+  }
+  // 2) 고급 변형처럼 바로 다음 형제가 range인 경우 (.row-between 다음 input[type=range])
+  const parentRow = valEl.closest('.row-between, .row');
+  if (parentRow) {
+    const inside = parentRow.querySelector('input[type="range"]');
+    if (inside) return inside;
+    const nxt = parentRow.nextElementSibling;
+    if (nxt && nxt.tagName === 'INPUT' && nxt.type === 'range') return nxt;
+  }
+  return null;
+}
+
+document.addEventListener('click', e => {
+  const valEl = e.target.closest('.sl-val, #setCutVal');
+  if (!valEl || valEl.querySelector('input')) return;
+  const rng = findLinkedRange(valEl);
+  if (!rng) return;
+
+  const rawTxt = (valEl.textContent || '').trim();
+  const isPct = rawTxt.endsWith('%');
+  const mn = parseFloat(rng.min || 0);
+  const mx = parseFloat(rng.max || 100);
+  // 0..1 계열(최대값 <= 2)인데 표시가 %이면 100배 단위로 입력받고 100으로 나눠 반영
+  const pctScale = isPct && mx <= 2.5 ? 100 : 1;
+  const curNum = parseFloat(rng.value || 0) * pctScale;
+  const dispInit = pctScale === 100 ? String(Math.round(curNum * 10) / 10) : String(Math.round(curNum * 1000) / 1000);
+
+  const origText = valEl.textContent;
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'sl-val-edit';
+  inp.value = dispInit;
+  inp.title = '숫자 입력 후 Enter (Esc 취소)';
+  valEl.textContent = '';
+  valEl.appendChild(inp);
+  inp.focus();
+  inp.select();
+
+  let done = false;
+  const commit = apply => {
+    if (done) return;
+    done = true;
+    const vStr = inp.value.trim().replace(/[%°점]/g, '');
+    inp.remove();
+    if (!apply || vStr === '' || Number.isNaN(Number(vStr))) {
+      valEl.textContent = origText;
+      return;
+    }
+    let num = parseFloat(vStr) / pctScale;
+    num = Math.max(mn, Math.min(mx, num));
+    // 슬라이더 step이 0.02/0.05라도 99%(0.99) 같은 정밀 숫자를 그대로 유지!
+    if (!rng.dataset.origStep) rng.dataset.origStep = rng.step || 'any';
+    rng.step = 'any';
+    rng.value = String(num);
+    syncRangeFill(rng);
+    rng.dispatchEvent(new Event('input', { bubbles: true }));
+    rng.dispatchEvent(new Event('change', { bubbles: true }));
+    // 사용자가 다시 마우스로 슬라이더를 끌 때만 원래 step 복원
+    rng.addEventListener('pointerdown', () => {
+      if (rng.dataset.origStep) rng.step = rng.dataset.origStep;
+    }, { once: true });
+  };
+
+  inp.onkeydown = ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); commit(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); commit(false); }
+  };
+  inp.onblur = () => commit(true);
+});
 
 /* 소스 목록 렌더 & 파일 동기화 */
 const SVG_FOLDER = '<svg class="src-ic" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M1.8 4.2A1.4 1.4 0 0 1 3.2 2.8h3.1l1.4 1.6h5.1a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H3.2a1.4 1.4 0 0 1-1.4-1.4V4.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
