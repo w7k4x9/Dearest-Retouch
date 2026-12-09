@@ -576,7 +576,7 @@ window.CULL = (() => {
 
     card.querySelector('.cull-img-box').onclick = e => {
       if (e.target.closest('.cull-hover-acts')) return;
-      openLightbox({ ...it, _fromCull: true, _detail: detailTip });
+      openLightbox({ ...it, _fromCull: true, _isGroup: isGroup, _detail: detailTip });
     };
     const bPick = card.querySelector('[data-act="pick"]');
     if (bPick && onPickOnly) bPick.onclick = onPickOnly;
@@ -636,5 +636,13 @@ window.CULL = (() => {
     }
   }
 
-  return { init, onEnter: refreshCharBar, onFilesChanged: refreshCharBar, markItem, onKeyDown };
+  function pickFromLightbox(path) {
+    if (data && data.mode === 'group') {
+      const g = (data.groups || []).find(gr => gr.items.some(it => it.path === path));
+      if (g) { pickOneInGroup(g, path); return; }
+    }
+    markItem(path, 'good');
+  }
+
+  return { init, onEnter: refreshCharBar, onFilesChanged: refreshCharBar, markItem, pickFromLightbox, onKeyDown };
 })();

@@ -101,6 +101,7 @@ function openLightbox(item) {
   $('#lbMeta').textContent = item.score != null
     ? (`${item.score}점` + (item._detail ? ` · ${item._detail}` : ''))
     : '';
+  $('#lbGood').textContent = item._isGroup ? '이것만 선택' : '합격';
   $('#lbGood').classList.toggle('hidden', !item._fromCull);
   $('#lbBad').classList.toggle('hidden', !item._fromCull);
   $('#lightbox').classList.add('show');
@@ -113,7 +114,13 @@ function closeLightbox() {
 }
 $('#lbClose').onclick = closeLightbox;
 $('#lightbox').onclick = e => { if (e.target === $('#lightbox')) closeLightbox(); };
-$('#lbGood').onclick = () => { if (_lbItem && window.CULL) window.CULL.markItem(_lbItem.path, 'good'); closeLightbox(); };
+$('#lbGood').onclick = () => {
+  if (_lbItem && window.CULL) {
+    if (window.CULL.pickFromLightbox) window.CULL.pickFromLightbox(_lbItem.path);
+    else window.CULL.markItem(_lbItem.path, 'good');
+  }
+  closeLightbox();
+};
 $('#lbBad').onclick = () => { if (_lbItem && window.CULL) window.CULL.markItem(_lbItem.path, 'bad'); closeLightbox(); };
 $('#lbNai').onclick = () => { if (_lbItem) { const p = _lbItem.path; closeLightbox(); jumpToNai(p); } };
 
