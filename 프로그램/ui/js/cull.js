@@ -312,7 +312,7 @@ window.CULL = (() => {
 
   /* 갈래 1: 같은 장면 후보끼리 비교 */
   function renderGroupMode() {
-    if ($('#cullBulkSec')) $('#cullBulkSec').classList.add('hidden');
+    if ($('#cullBulkSec')) $('#cullBulkSec').classList.remove('hidden');
     const rail = $('#cullGroupRail');
     rail.classList.remove('hidden');
     const groups = data.groups || [];
@@ -327,29 +327,39 @@ window.CULL = (() => {
     let doneN = 0;
     groups.forEach((g, idx) => {
       const hasPick = g.items.some(it => picks.has(it.path));
-      if (hasPick) doneN++;
+      const allRej = g.items.length > 0 && g.items.every(it => rejects.has(it.path));
+      if (hasPick || allRej) doneN++;
       const el = document.createElement('div');
-      el.className = 'cg-item' + (idx === curGroupIdx ? ' active' : '') + (hasPick ? ' done' : '');
+      el.className = 'cg-item' + (idx === curGroupIdx ? ' active' : '') + ((hasPick || allRej) ? ' done' : '');
+      const stTxt = hasPick ? '선택됨' : (allRej ? '전체 탈락' : '');
       el.innerHTML = `
         <div class="cg-name" title="${g.key}">${g.key}</div>
-        <div class="cg-meta"><span>${g.count}장 · 1위 ${g.best_score}점</span><span>${hasPick ? '✓ 픽됨' : ''}</span></div>
+        <div class="cg-meta"><span>${g.count}장 · 1위 ${g.best_score}점</span><span>${stTxt}</span></div>
       `;
       el.onclick = () => { curGroupIdx = idx; renderGroupMode(); };
       rail.appendChild(el);
     });
 
     const g = groups[curGroupIdx];
+    // Shift+클릭 범위 선택 & 우측 커트라인/전체 탈락이 현재 그룹에 바로 동작하도록 연결!
+    lastFiltered = g.items || [];
+    lastClickedIdx = -1;
+    if (window.syncRangeFill) window.syncRangeFill($('#setCutRange'));
+    updateBulkControls();
+
     $('#cullSubLeft').innerHTML = `
       <strong>${g.key}</strong>
-      <span class="muted">(${curGroupIdx + 1} / ${groups.length} 그룹 · 확정 ${doneN}/${groups.length})</span>
+      <span class="muted">(${curGroupIdx + 1} / ${groups.length} · 정리 ${doneN}/${groups.length})</span>
     `;
     $('#cullSubRight').innerHTML = `
-      <button class="btn btn-sm" id="cgAutoAll" title="모든 그룹의 AI 1위를 일괄 합격 처리">전체 1위 자동 픽</button>
+      <button class="btn btn-bad btn-sm" id="cgRejectAll" title="이 장면 후보 ${g.count}장을 한 번에 모두 탈락하고 다음 그룹으로 이동 (X)">이 그룹 전체 탈락</button>
+      <button class="btn btn-sm" id="cgAutoAll" title="모든 그룹의 AI 1위만 합격, 나머지는 자동 탈락">전체 1위 자동 픽</button>
       <button class="btn btn-sm" id="cgPrev">이전</button>
       <button class="btn btn-sm" id="cgNext">다음</button>
     `;
     $('#cgPrev').onclick = () => { curGroupIdx = (curGroupIdx - 1 + groups.length) % groups.length; renderGroupMode(); };
     $('#cgNext').onclick = () => { curGroupIdx = (curGroupIdx + 1) % groups.length; renderGroupMode(); };
+    $('#cgRejectAll').onclick = () => rejectWholeGroup(g);
     $('#cgAutoAll').onclick = () => {
       groups.forEach(gr => {
         if (!gr.items.length) return;
@@ -359,7 +369,7 @@ window.CULL = (() => {
       });
       renderGroupMode();
       updateFooter();
-      toast(`전체 ${groups.length}개 그룹의 1위를 일괄 선택했어요`, 'good');
+      toast(`전체 ${groups.length}개 그룹의 1위만 남기고 나머지는 자동 탈락했어요`, 'good');
     };
 
     const faceZoom = $('#cullFaceZoom').checked;
@@ -370,9 +380,20 @@ window.CULL = (() => {
         isGroup: true,
         keyHint: idx < 9 ? (idx + 1) : null,
         faceZoom,
+        listIdx: idx,
         onPickOnly: () => pickOneInGroup(g, it.path),
       }));
     });
+  }
+
+  function rejectWholeGroup(g) {
+    if (!g || !g.items.length) return;
+    g.items.forEach(it => { rejects.add(it.path); picks.delete(it.path); });
+    const groups = data.groups || [];
+    if (curGroupIdx + 1 < groups.length) curGroupIdx++;
+    renderGroupMode();
+    updateFooter();
+    toast(`'${g.key}' ${g.items.length}장 전체 탈락 → 다음 그룹`, 'good');
   }
 
   async function pickOneInGroup(g, winPath) {
@@ -481,7 +502,7 @@ window.CULL = (() => {
     const bPick = card.querySelector('[data-act="pick"]');
     if (bPick) {
       bPick.className = `btn ${isPicked ? 'btn-good' : 'btn-primary'} btn-sm`;
-      bPick.textContent = isPicked ? '선택됨' : '선택';
+      bPick.textContent = isPicked ? '선택됨' : '이것만 선택';
     }
     const bBad = card.querySelector('[data-act="bad"]');
     if (bBad) bBad.className = `btn ${isRej ? 'btn-bad' : ''} btn-sm`;
@@ -546,9 +567,9 @@ window.CULL = (() => {
         <div class="cull-fname" title="${it.name}">${it.name}</div>
         <div class="cull-note ${cleanWarn ? '' : 'muted'}" title="${detailTip}">${cleanWarn || quietSub || detailTip}</div>
         <div class="cull-card-acts">
-          ${isGroup ? `<button class="btn ${isPicked ? 'btn-good' : 'btn-primary'} btn-sm" data-act="pick">${isPicked ? '선택됨' : '선택'}</button>`
+          ${isGroup ? `<button class="btn ${isPicked ? 'btn-good' : 'btn-primary'} btn-sm" data-act="pick" title="이 1장만 합격하고 같은 그룹 나머지는 자동 탈락">${isPicked ? '선택됨' : '이것만 선택'}</button>`
                     : `<button class="btn ${isPicked ? 'btn-good' : ''} btn-sm" data-act="good" title="합격 (Shift+클릭: 범위 선택)">합격</button>`}
-          <button class="btn ${isRej ? 'btn-bad' : ''} btn-sm" data-act="bad" title="탈락 (Shift+클릭: 범위 선택)">탈락</button>
+          <button class="btn ${isRej ? 'btn-bad' : ''} btn-sm" data-act="bad" title="탈락 (Shift+클릭: 범위 일괄 탈락)">탈락</button>
         </div>
       </div>
     `;
@@ -603,6 +624,11 @@ window.CULL = (() => {
     if (!groups.length) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); curGroupIdx = (curGroupIdx + 1) % groups.length; renderGroupMode(); return; }
     if (e.key === 'ArrowLeft') { e.preventDefault(); curGroupIdx = (curGroupIdx - 1 + groups.length) % groups.length; renderGroupMode(); return; }
+    if (e.key.toLowerCase() === 'x' || e.key === 'Delete' || e.key === 'Backspace') {
+      const g = groups[curGroupIdx];
+      if (g) { e.preventDefault(); rejectWholeGroup(g); }
+      return;
+    }
     if (e.key >= '1' && e.key <= '9') {
       const idx = parseInt(e.key, 10) - 1;
       const g = groups[curGroupIdx];
