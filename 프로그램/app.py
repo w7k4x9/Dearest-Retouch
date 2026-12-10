@@ -1758,9 +1758,9 @@ def main():
         if sys.platform == 'win32':
             _watch_engine(w)
         noop = lambda e: None
-        w.dom.document.events.dragenter += DOMEventHandler(noop, True, True)
-        w.dom.document.events.dragover += DOMEventHandler(noop, True, True, debounce=500)
-        w.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
+        w.dom.document.events.dragenter += DOMEventHandler(noop, True, False)
+        w.dom.document.events.dragover += DOMEventHandler(noop, True, False, debounce=500)
+        w.dom.document.events.drop += DOMEventHandler(on_drop, True, False)
 
     import atexit, gpu
     atexit.register(api.flush_all)

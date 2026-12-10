@@ -364,7 +364,7 @@ function renderSources() {
 
   srcs.forEach(s => {
     const el = document.createElement('div');
-    el.className = 'src-item' + (APP.activeSid === s.id ? ' active' : '') + (s.on ? '' : ' off');
+    el.className = 'src-item' + (APP.activeSid === s.id ? ' active' : '') + (s.on ? '' : ' off') + (_justAddedIds.has(s.id) ? ' just-added' : '');
     const countTxt = s.active_count === s.count ? `${s.count}` : `${s.active_count}/${s.count}`;
     el.innerHTML = `
       ${s.kind === 'files' ? SVG_FILE : SVG_FOLDER}
@@ -461,7 +461,7 @@ function renderFilmstrip(containerId, onSelect, force = false) {
       <div class="fth-name">${f.name}</div>
       ${APP.perKeys.has(f.path) ? '<span class="fth-dot edited" title="개별 손보기 있음"></span>' : ''}
       ${APP.cropOv[f.path] ? '<span class="fth-dot adj" style="right:14px;" title="자르기 위치 조정됨"></span>' : ''}
-      <button class="fth-x" title="이 장 포함/제외 (X)">${APP.excluded.has(f.path) ? '+' : '×'}</button>
+      <button class="fth-x" title="이 장 포함/제외 (X)">${APP.excluded.has(f.path) ? '+ 포함' : '×'}</button>
     `;
     obs.observe(d.querySelector('img'));
     d.querySelector('.fth-x').onclick = async e => {
@@ -553,18 +553,97 @@ if ($('#btnAppPrefs')) {
   if ($('#prefsScrim')) $('#prefsScrim').onclick = e => { if (e.target === $('#prefsScrim')) closePrefs(); };
 }
 
+const DROP_IC_IDLE = '<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M4 9.5A2.5 2.5 0 0 1 6.5 7h4.6l2 2.4h8.4A2.5 2.5 0 0 1 24 11.9v8.6A2.5 2.5 0 0 1 21.5 23h-15A2.5 2.5 0 0 1 4 20.5v-11z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 12.5v6.5M10.8 15.8h6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const DROP_IC_LOAD = '<span class="spin-dot accent" style="width:22px;height:22px;border-width:2.5px;"></span>';
+
+let _dropBusy = false;
+let _dragHideT = null;
+let _justAddedIds = new Set();
+
+function showDropOv(loading = false, msg = '') {
+  const ov = $('#dropOv');
+  if (!ov) return;
+  if ($('#dropOvIc')) $('#dropOvIc').innerHTML = loading ? DROP_IC_LOAD : DROP_IC_IDLE;
+  if ($('#dropOvTitle')) $('#dropOvTitle').textContent = loading ? (msg || '불러오는 중…') : '여기에 놓아서 불러오기';
+  if ($('#dropOvSub')) $('#dropOvSub').textContent = loading ? '이미지 목록을 읽고 있어요' : '폴더나 이미지를 여러 개 한 번에 놓을 수 있어요';
+  ov.classList.add('show');
+}
+function hideDropOv() {
+  clearTimeout(_dragHideT);
+  _dragHideT = null;
+  if ($('#dropOv')) $('#dropOv').classList.remove('show');
+}
+
 window.onDropped = async paths => {
-  $('#dropOv').classList.remove('show');
-  if (!paths || !paths.length) return;
-  APP.sources = await api('add_paths', paths, APP.recursive);
-  await refreshFiles();
-  toast(`${paths.length}개 항목을 불러왔어요`, 'good');
+  clearTimeout(_dragHideT);
+  _dragHideT = null;
+  if (!paths || !paths.length) { _dropBusy = false; hideDropOv(); return; }
+  _dropBusy = true;
+  showDropOv(true, `${paths.length}개 항목 불러오는 중…`);
+  const prevIds = new Set((APP.sources || []).map(s => s.id));
+  const prevPaths = new Set((APP.sources || []).map(s => s.path));
+  try {
+    APP.sources = await api('add_paths', paths, APP.recursive);
+    const added = (APP.sources || []).filter(s => !prevIds.has(s.id));
+    _justAddedIds = new Set(added.map(s => s.id));
+    if (added.length === 1) APP.activeSid = added[0].id;
+    else if (added.length > 1) APP.activeSid = null;
+    await refreshFiles(APP.activeSid);
+    if (added.length) {
+      const addedImgs = added.reduce((acc, s) => acc + (s.count || 0), 0);
+      toast(`${added.length}개 항목 (${addedImgs.toLocaleString()}장) 불러왔어요`, 'good');
+      // 새로 추가된 첫 항목이 보이게 스크롤 + 하이라이트
+      setTimeout(() => {
+        const firstNew = $('#srcList .src-item.just-added');
+        if (firstNew) firstNew.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        setTimeout(() => { _justAddedIds.clear(); }, 1200);
+      }, 30);
+    } else {
+      const allDup = paths.every(p => prevPaths.has(p) || prevPaths.has(p.replace(/\//g, '\\')));
+      toast(allDup ? '이미 목록에 있는 항목이에요' : '불러올 수 있는 이미지(webp·png·jpg)가 없어요', allDup ? '' : 'bad');
+    }
+  } finally {
+    _dropBusy = false;
+    hideDropOv();
+  }
 };
-let _dragN = 0;
-window.addEventListener('dragenter', e => { e.preventDefault(); _dragN++; $('#dropOv').classList.add('show'); });
-window.addEventListener('dragleave', () => { _dragN = Math.max(0, _dragN - 1); if (!_dragN) $('#dropOv').classList.remove('show'); });
-window.addEventListener('dragover', e => e.preventDefault());
-window.addEventListener('drop', e => { e.preventDefault(); _dragN = 0; $('#dropOv').classList.remove('show'); });
+
+function _isFileDrag(e) {
+  const dt = e.dataTransfer;
+  if (!dt || !dt.types) return true;
+  return Array.from(dt.types).includes('Files');
+}
+function _kickDragHide() {
+  clearTimeout(_dragHideT);
+  _dragHideT = setTimeout(() => { if (!_dropBusy) hideDropOv(); }, 280);
+}
+window.addEventListener('dragenter', e => {
+  if (!_isFileDrag(e)) return;
+  e.preventDefault();
+  if (!_dropBusy) showDropOv(false);
+  _kickDragHide();
+}, true);
+window.addEventListener('dragover', e => {
+  if (!_isFileDrag(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  if (!_dropBusy) showDropOv(false);
+  _kickDragHide();
+}, true);
+window.addEventListener('dragleave', e => {
+  if (e.relatedTarget === null && !_dropBusy) _kickDragHide();
+}, true);
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  clearTimeout(_dragHideT);
+  if (_isFileDrag(e)) {
+    // pywebview on_drop 콜백이 도착하기 전에도 즉시 "불러오는 중…" 피드백 표시!
+    showDropOv(true, '불러오는 중…');
+    _dragHideT = setTimeout(() => { if (!_dropBusy) hideDropOv(); }, 1800);
+  } else if (!_dropBusy) {
+    hideDropOv();
+  }
+}, true);
 
 /* 이름 정리 모달 */
 $('#btnRenameModal').onclick = async () => {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>보정 작업실</title>
-<link rel="stylesheet" href="styles.css?v=221">
+<link rel="stylesheet" href="styles.css?v=222">
 </head>
 <body>
 <div class="app">
@@ -46,7 +46,7 @@
         </button>
       </div>
       <div class="sb-foot-bar">
-        <span class="tiny" id="verPill">v2.2.1</span>
+        <span class="tiny" id="verPill">v2.2.2</span>
         <button class="uppill hidden" id="btnUpdate">업데이트</button>
       </div>
     </div>
@@ -784,7 +784,15 @@
 </div>
 
 <!-- ===================== macOS 시트 · 오버레이 ===================== -->
-<div class="drop-ov" id="dropOv"><div class="drop-ov-card">여기에 폴더나 이미지를 놓으세요</div></div>
+<div class="drop-ov" id="dropOv">
+  <div class="drop-ov-card" id="dropOvCard">
+    <div class="drop-ov-ic" id="dropOvIc">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M4 9.5A2.5 2.5 0 0 1 6.5 7h4.6l2 2.4h8.4A2.5 2.5 0 0 1 24 11.9v8.6A2.5 2.5 0 0 1 21.5 23h-15A2.5 2.5 0 0 1 4 20.5v-11z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 12.5v6.5M10.8 15.8h6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </div>
+    <div class="drop-ov-title" id="dropOvTitle">여기에 놓아서 불러오기</div>
+    <div class="drop-ov-sub" id="dropOvSub">폴더나 이미지를 여러 개 한 번에 놓을 수 있어요</div>
+  </div>
+</div>
 
 <div class="scrim" id="runScrim">
   <div class="modal">
@@ -930,12 +938,12 @@
 <div class="grip-b" data-grip="b"></div>
 <div class="grip-br" data-grip="br"></div>
 
-<script src="js/core.js?v=221"></script>
-<script src="js/cull.js?v=221"></script>
-<script src="js/liquify.js?v=221"></script>
-<script src="js/nai.js?v=221"></script>
-<script src="js/retouch.js?v=221"></script>
-<script src="js/crop.js?v=221"></script>
-<script src="js/review.js?v=221"></script>
+<script src="js/core.js?v=222"></script>
+<script src="js/cull.js?v=222"></script>
+<script src="js/liquify.js?v=222"></script>
+<script src="js/nai.js?v=222"></script>
+<script src="js/retouch.js?v=222"></script>
+<script src="js/crop.js?v=222"></script>
+<script src="js/review.js?v=222"></script>
 </body>
 </html>
