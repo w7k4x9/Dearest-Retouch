@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>보정 작업실</title>
-<link rel="stylesheet" href="styles.css?v=231">
+<link rel="stylesheet" href="styles.css?v=240">
 </head>
 <body>
 <div class="app">
@@ -87,10 +87,36 @@
       <section class="tab-view active" id="tab-cull">
         <div class="studio-split">
           <div class="stage-col">
-            <!-- 결과가 있을 때만 나타나는 단 하나의 얇은 필터 바 -->
-            <div class="stage-subbar hidden" id="cullSubbar">
-              <div class="row" id="cullSubLeft"></div>
-              <div class="row" id="cullSubRight"></div>
+            <!-- 오토세이버 보관함 스타일 툴바: 그림/셀렉현황 · 필터 · 검색 · 정렬 · 나란히 비교 -->
+            <div class="stage-subbar hidden" id="cullSubbar" style="height:auto;min-height:40px;padding:5px 12px;flex-wrap:wrap;gap:6px;">
+              <div class="row" id="cullSubLeft" style="flex-wrap:wrap;gap:6px;">
+                <div class="seg" id="cullViewSeg">
+                  <button class="active" data-view="grid" title="그림 그리드로 보기">그림</button>
+                  <button data-view="board" title="캐릭터별 배경 × 표정 셀렉 현황표로 보기">셀렉 현황</button>
+                </div>
+                <div class="seg" id="cullStateSeg">
+                  <button class="active" data-st="all">전체</button>
+                  <button data-st="pick">채택</button>
+                  <button data-st="hold">B컷</button>
+                  <button data-st="reject">탈락</button>
+                  <button data-st="none">미분류</button>
+                </div>
+                <span class="muted" id="cullGroupInfo"></span>
+              </div>
+              <div class="row" id="cullSubRight" style="gap:6px;margin-left:auto;flex-wrap:wrap;">
+                <input type="text" id="cullSearch" placeholder="이름 찾기 (-단어 제외)" style="width:155px;height:26px;padding:3px 8px;">
+                <select id="cullSort" style="width:124px;height:26px;padding:2px 22px 2px 8px;" title="정렬 순서">
+                  <option value="group">같은 이름끼리</option>
+                  <option value="score">AI 점수순</option>
+                  <option value="name">이름순</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="btnOpenCompare" title="현재 그룹을 나란히 1:1 / 한눈에 비교 (C)">나란히 비교</button>
+              </div>
+            </div>
+            <!-- 그룹 모드 전용 빠른 액션 서브바 -->
+            <div class="stage-subbar hidden" id="cullGroupBar" style="height:34px;min-height:34px;background:var(--panel);padding:0 12px;">
+              <div class="row" id="cullGroupLeft"></div>
+              <div class="row" id="cullGroupRight"></div>
             </div>
 
             <div class="cull-body">
@@ -100,13 +126,14 @@
                   <div class="empty-drop-inner">
                     <svg class="empty-svg" width="52" height="52" viewBox="0 0 56 56" fill="none"><path d="M6 16a4 4 0 0 1 4-4h11l4 5h21a4 4 0 0 1 4 4v21a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M28 24v14M21 31h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
                     <h2>날것 이미지 폴더를 끌어다 놓으세요</h2>
-                    <p>색감을 빼고 얼굴·눈·데포르메만 평가해 베스트 컷을 고르거나 수준 이하를 솎아냅니다.</p>
+                    <p>색감을 빼고 얼굴·눈·데포르메를 분석하거나, 오토세이버 보관함처럼 셀렉 현황·나란히 1:1 비교로 채택·B컷·탈락을 고르세요.</p>
                     <div class="acts">
                       <button class="btn btn-primary" onclick="document.getElementById('btnAddFolder').click()">폴더 선택…</button>
                       <button class="btn" onclick="document.getElementById('btnAddFiles').click()">파일 선택…</button>
                     </div>
                   </div>
                 </div>
+                <div class="cull-board hidden" id="cullBoard"></div>
                 <div class="cull-grid hidden" id="cullGrid"></div>
               </div>
             </div>
@@ -175,9 +202,12 @@
                   <button class="btn btn-sm" id="btnApplyCut" style="width:100%;margin-top:4px;">55점 미만 일괄 탈락</button>
                   <div class="row mt-8">
                     <button class="btn btn-bad btn-sm" style="flex:1" id="btnBulkReject">목록 탈락</button>
-                    <button class="btn btn-good btn-sm" style="flex:1" id="btnBulkApprove">전체 A컷</button>
+                    <button class="btn btn-good btn-sm" style="flex:1" id="btnBulkApprove">전체 채택</button>
                   </div>
-                  <div class="tiny mt-6">여러 장 선택 가능 · 다시 누르면 해제 · Shift+클릭 범위 지정</div>
+                  <div class="tiny mt-6" style="line-height:1.55;">
+                    <strong>Q</strong> 채택 · <strong>W</strong> B컷 · <strong>E</strong> 탈락 · <strong>R</strong> 미분류<br>
+                    <strong>C</strong> 나란히 비교 · <strong>Shift+클릭</strong> 범위 지정
+                  </div>
                 </div>
               </div>
 
@@ -204,8 +234,9 @@
                 <label class="sw"><input type="checkbox" id="cullIncludeBcut"> 보정으로 넘길 때 B컷 포함</label>
               </div>
               <div class="row hidden" id="cullPostBtns" style="gap:5px;flex-wrap:wrap;">
-                <button class="btn btn-warn btn-sm hidden" style="flex:1" id="btnCullMoveBcut" disabled>_B컷 이동</button>
-                <button class="btn btn-bad btn-sm" style="flex:1" id="btnCullMoveBad" disabled>_탈락 이동</button>
+                <button class="btn btn-sm hidden" style="flex:1" id="btnCullExportFolders" title="채택·B컷·탈락을 캐릭터별 폴더(_셀렉)로 복사·이동">폴더로 나눠 저장…</button>
+                <button class="btn btn-warn btn-sm hidden" id="btnCullMoveBcut" disabled>_B컷 이동</button>
+                <button class="btn btn-bad btn-sm" id="btnCullMoveBad" disabled>_탈락 이동</button>
                 <button class="btn btn-sm" id="btnCullExportTxt" disabled>.txt</button>
                 <button class="btn btn-sm hidden" id="btnCullUndoMove">되돌리기</button>
               </div>
@@ -213,7 +244,7 @@
                 <button class="btn btn-primary btn-lg" id="btnCullRun">내 안목으로 분석</button>
                 <button class="btn btn-bad btn-lg hidden" id="btnCullStop">분석 중지</button>
               </div>
-              <button class="btn btn-good btn-lg hidden" id="btnCullToRetouch" disabled>A컷 보정으로 넘기기 →</button>
+              <button class="btn btn-good btn-lg hidden" id="btnCullToRetouch" disabled>채택본 보정으로 넘기기 →</button>
             </div>
           </aside>
         </div>
@@ -1003,19 +1034,93 @@
   </div>
 </div>
 
-<div class="lightbox" id="lightbox">
-  <img id="lbImg" alt="">
-  <div class="lightbox-bar">
-    <button class="btn btn-sm hidden" id="lbPrev" title="이전 이미지 (←)">◀</button>
-    <button class="btn btn-sm hidden" id="lbNext" title="다음 이미지 (→)">▶</button>
-    <strong id="lbName" style="font-size:12.5px;"></strong>
-    <span class="muted" id="lbMeta"></span>
-    <button class="btn btn-sm" id="lbGood" title="A컷 토글 (A)">A컷</button>
-    <button class="btn btn-sm" id="lbBcut" title="B컷 토글 (B)">B컷</button>
-    <button class="btn btn-sm" id="lbBad" title="탈락 토글 (X)">탈락</button>
-    <button class="btn btn-primary btn-sm" id="lbNai">찐빠보정</button>
-    <button class="btn btn-sm" id="lbClose">닫기</button>
+<!-- 폴더로 나눠 저장 모달 (오토세이버 보관함 스타일) -->
+<div class="scrim" id="cullExportScrim">
+  <div class="modal" style="width:min(410px,92vw);">
+    <div class="modal-h">
+      <span>폴더로 나눠 저장</span>
+      <button class="iconbtn" id="btnCxClose" title="닫기">
+        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-b" style="gap:8px;">
+      <div class="tiny">원본 폴더 아래 <strong>_셀렉/(채택·B컷·탈락)/(캐릭터명)/</strong> 구조로 깔끔하게 정리합니다.</div>
+      <div class="set-row">
+        <span>채택 <span class="tiny" id="cxPickCnt"></span></span>
+        <input type="checkbox" class="sw-inp" id="cxPick" checked>
+      </div>
+      <div class="set-row">
+        <span>B컷 <span class="tiny" id="cxHoldCnt"></span></span>
+        <input type="checkbox" class="sw-inp" id="cxHold" checked>
+      </div>
+      <div class="set-row">
+        <span>탈락 <span class="tiny" id="cxRejCnt"></span></span>
+        <input type="checkbox" class="sw-inp" id="cxRej">
+      </div>
+      <hr class="sep-line">
+      <div class="set-row">
+        <span>캐릭터별 폴더로 나누기</span>
+        <input type="checkbox" class="sw-inp" id="cxByChar" checked>
+      </div>
+      <div class="seg full" id="cxModeSeg">
+        <button class="active" data-m="copy">복사 (원본 그대로)</button>
+        <button data-m="move">이동 (되돌리기 가능)</button>
+      </div>
+    </div>
+    <div class="modal-f">
+      <button class="btn" id="btnCxCancel">취소</button>
+      <button class="btn btn-primary" id="btnCxRun">저장하기</button>
+    </div>
   </div>
+</div>
+
+<!-- 풀스크린 비교 모달 (오토세이버 보관함: 나란히 1:1 대결 / 한눈에 그리드) -->
+<div class="cull-compare hidden" id="cullCompare" data-mode="pair" data-actual="false">
+  <div class="cmp-top">
+    <button class="cmp-nav" id="cmpPrevGroup" type="button" title="이전 묶음 ([)">‹</button>
+    <div class="cmp-titles">
+      <span class="cmp-title" id="cmpTitle">비교</span>
+      <span class="cmp-sub" id="cmpSub"></span>
+    </div>
+    <button class="cmp-nav" id="cmpNextGroup" type="button" title="다음 안 한 묶음 (])">›</button>
+    <div class="cmp-aes hidden" id="cmpAesChip"></div>
+    <button class="cmp-rest-btn hidden" id="cmpRejectRest" type="button" title="채택을 고른 뒤, 이 묶음에 남은 미분류만 탈락 처리 (되돌리기 가능)"></button>
+    <span style="flex:1;"></span>
+    <div class="cmp-seg" id="cmpModeSeg">
+      <button type="button" data-cmp-mode="pair" aria-checked="true" title="왼쪽 미분류 · 오른쪽 기준 나란히 (M)">나란히</button>
+      <button type="button" data-cmp-mode="grid" aria-checked="false" title="모두 한 화면에 (M)">한눈에</button>
+    </div>
+    <div class="cmp-seg cmp-filter" id="cmpFilterSeg">
+      <button type="button" data-cmp-filter="all" aria-checked="true">전체</button>
+      <button type="button" data-cmp-filter="keep" aria-checked="false" title="탈락은 빼고 보기">탈락 빼기</button>
+      <button type="button" data-cmp-filter="pick" aria-checked="false">채택만</button>
+    </div>
+    <button class="cmp-close" id="cmpClose" type="button" title="닫기 (Esc)">×</button>
+  </div>
+  <div class="cmp-grid" id="cmpGrid"></div>
+  <div class="cmp-hint" id="cmpHint"></div>
+</div>
+
+<div class="lightbox" id="lightbox" data-actual="false">
+  <div class="lb-top">
+    <strong id="lbName" style="font-size:13px;"></strong>
+    <span class="lb-cull" id="lbCullBadge"></span>
+    <span class="lb-meta" id="lbMeta"></span>
+    <span class="lb-count" id="lbCount"></span>
+    <button class="cmp-close" id="lbClose" type="button" title="닫기 (Esc / Space)">×</button>
+  </div>
+  <div class="lb-stage" id="lbStage"><img id="lbImg" alt=""></div>
+  <button class="lb-side-nav lb-prev hidden" id="lbPrev" type="button" title="이전 그림 (←)">‹</button>
+  <button class="lb-side-nav lb-next hidden" id="lbNext" type="button" title="다음 그림 (→)">›</button>
+  <div class="lb-actions" id="lbActions">
+    <button type="button" id="lbGood" data-lb-label="pick" title="채택 (Q)">채택 <kbd>Q</kbd></button>
+    <button type="button" id="lbBcut" data-lb-label="hold" title="B컷 (W)">B컷 <kbd>W</kbd></button>
+    <button type="button" id="lbBad" data-lb-label="reject" title="탈락 (E)">탈락 <kbd>E</kbd></button>
+    <button type="button" id="lbNone" data-lb-label="none" title="미분류 (R)">미분류 <kbd>R</kbd></button>
+    <span class="lb-sep" id="lbSep"></span>
+    <button type="button" id="lbNai" title="NAI 찐빠보정으로 열기">찐빠보정</button>
+  </div>
+  <div class="lb-hint" id="lbHint">←/→ 넘기기 · Q 채택 · W B컷 · E 탈락 (자동 다음 장) · R 미분류 · 그림 클릭 1:1 확대 · Esc/Space 닫기</div>
 </div>
 
 <div class="toast-wrap" id="toastWrap"></div>
@@ -1024,12 +1129,12 @@
 <div class="grip-b" data-grip="b"></div>
 <div class="grip-br" data-grip="br"></div>
 
-<script src="js/core.js?v=231"></script>
-<script src="js/cull.js?v=231"></script>
-<script src="js/liquify.js?v=231"></script>
-<script src="js/nai.js?v=231"></script>
-<script src="js/retouch.js?v=231"></script>
-<script src="js/crop.js?v=231"></script>
-<script src="js/review.js?v=231"></script>
+<script src="js/core.js?v=240"></script>
+<script src="js/cull.js?v=240"></script>
+<script src="js/liquify.js?v=240"></script>
+<script src="js/nai.js?v=240"></script>
+<script src="js/retouch.js?v=240"></script>
+<script src="js/crop.js?v=240"></script>
+<script src="js/review.js?v=240"></script>
 </body>
 </html>

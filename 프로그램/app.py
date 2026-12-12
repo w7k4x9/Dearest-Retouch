@@ -713,6 +713,89 @@ class Api:
             f.write('\n'.join(lines) + '\n')
         return dict(ok=True, path=out_path, dir=out_dir)
 
+    def cull_export_folders(self, picks, bcuts, rejects, opts=None):
+        """채택/B컷/탈락을 _셀렉/(채택|B컷|탈락)/(캐릭터명)/ 폴더로 복사 또는 이동."""
+        if self._culling:
+            return dict(ok=False, why='분석이 끝난 뒤에 실행해 주세요')
+        import selector
+        opts = opts or {}
+        inc_pick = opts.get('include_pick', True)
+        inc_hold = opts.get('include_hold', True)
+        inc_rej = opts.get('include_reject', False)
+        by_char = opts.get('by_char', True)
+        move_mode = (opts.get('mode') == 'move')
+
+        buckets = []
+        if inc_pick:
+            buckets.append(('채택', list(picks or [])))
+        if inc_hold:
+            buckets.append(('B컷', list(bcuts or [])))
+        if inc_rej:
+            buckets.append(('탈락', list(rejects or [])))
+
+        saved, skipped, errors = 0, 0, []
+        moved_pairs = []
+        out_roots = set()
+
+        for label_dir, paths in buckets:
+            for p in paths:
+                if not os.path.isfile(p):
+                    continue
+                d, name = os.path.split(p)
+                char_name = selector.char_group_key(p) if by_char else ''
+                parts = [d, '_셀렉', label_dir]
+                if by_char and char_name and char_name != '기타':
+                    safe_ch = ''.join(ch for ch in char_name if ch not in '\\/:*?"<>|').strip()
+                    if safe_ch:
+                        parts.append(safe_ch)
+                dst_dir = os.path.join(*parts)
+                os.makedirs(dst_dir, exist_ok=True)
+                out_roots.add(os.path.join(d, '_셀렉'))
+                dst = os.path.join(dst_dir, name)
+                try:
+                    src_size = os.path.getsize(p)
+                    if os.path.exists(dst):
+                        if os.path.getsize(dst) == src_size:
+                            if move_mode:
+                                os.remove(p)
+                            skipped += 1
+                            continue
+                        stem, ext = os.path.splitext(name)
+                        k = 2
+                        while os.path.exists(os.path.join(dst_dir, f'{stem} ({k}){ext}')):
+                            k += 1
+                        dst = os.path.join(dst_dir, f'{stem} ({k}){ext}')
+                    if move_mode:
+                        shutil.move(p, dst)
+                        moved_pairs.append([p, dst])
+                    else:
+                        shutil.copy2(p, dst)
+                    saved += 1
+                except Exception as e:
+                    errors.append(f'{name}: {e}')
+
+        if moved_pairs:
+            self._cull_move_log.append(moved_pairs)
+            excl = set(self._edits.get('excluded') or [])
+            for old, _ in moved_pairs:
+                excl.discard(old)
+            self._edits['excluded'] = sorted(excl)
+            self._write_edits()
+            self._srv.invalidate_disk()
+
+        first_dir = sorted(out_roots)[0] if out_roots else HERE
+        return dict(
+            ok=True,
+            saved=saved,
+            skipped=skipped,
+            errors=errors,
+            moved=move_mode,
+            moved_paths=[old for old, _ in moved_pairs],
+            can_undo=bool(self._cull_move_log),
+            dir=first_dir,
+            sources=self.rescan(True) if moved_pairs else None,
+        )
+
     # ---------------------------------------------------------- NAI API 찐빠보정 (부분 인페인트 / i2i)
     def nai_status(self):
         import nai

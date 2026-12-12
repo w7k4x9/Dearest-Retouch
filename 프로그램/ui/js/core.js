@@ -20,13 +20,31 @@ function api(fn, ...args) {
   return window.pywebview.api[fn](...args);
 }
 
-function toast(msg, kind = '') {
+function toast(msg, kind = '', action = null) {
   const wrap = $('#toastWrap');
   const el = document.createElement('div');
   el.className = 'toast' + (kind ? ' ' + kind : '');
-  el.textContent = msg;
+  const span = document.createElement('span');
+  span.textContent = msg;
+  el.appendChild(span);
+  let alive = true;
+  const dismiss = () => {
+    if (!alive) return;
+    alive = false;
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.25s';
+    setTimeout(() => el.remove(), 260);
+  };
+  if (action && action.label && typeof action.run === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-act';
+    btn.textContent = action.label;
+    btn.onclick = () => { action.run(); dismiss(); };
+    el.appendChild(btn);
+  }
   wrap.appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.25s'; setTimeout(() => el.remove(), 260); }, 2800);
+  setTimeout(dismiss, action ? 5200 : 2800);
 }
 
 /* 공통 다이얼로그 (z-index 최상단, Esc/Enter 완벽 지원) */
@@ -100,59 +118,77 @@ function openLightbox(item) {
   $('#lbName').textContent = item.name || '';
   $('#lbMeta').textContent = item.score != null
     ? (`${item.score}점` + (item._detail ? ` · ${item._detail}` : ''))
-    : '';
+    : (item._detail || '');
   const fromCull = !!item._fromCull;
+  if ($('#lbCount')) $('#lbCount').textContent = item._countTxt || '';
   $('#lbGood').classList.toggle('hidden', !fromCull);
   if ($('#lbBcut')) $('#lbBcut').classList.toggle('hidden', !fromCull);
   $('#lbBad').classList.toggle('hidden', !fromCull);
+  if ($('#lbNone')) $('#lbNone').classList.toggle('hidden', !fromCull);
+  if ($('#lbSep')) $('#lbSep').classList.toggle('hidden', !fromCull);
+  if ($('#lbHint')) $('#lbHint').classList.toggle('hidden', !fromCull);
   if ($('#lbPrev')) $('#lbPrev').classList.toggle('hidden', !fromCull);
   if ($('#lbNext')) $('#lbNext').classList.toggle('hidden', !fromCull);
+  $('#lightbox').dataset.actual = 'false';
   syncLightboxState();
   $('#lightbox').classList.add('show');
 }
 function syncLightboxState() {
   if (!_lbItem || !_lbItem._fromCull || !window.CULL || !window.CULL.getState) return;
   const st = window.CULL.getState(_lbItem.path);
-  $('#lbGood').className = `btn ${st === 'good' ? 'btn-good' : ''} btn-sm`;
-  $('#lbGood').textContent = st === 'good' ? 'A컷 ✓' : 'A컷';
-  if ($('#lbBcut')) {
-    $('#lbBcut').className = `btn ${st === 'bcut' ? 'btn-warn' : ''} btn-sm`;
-    $('#lbBcut').textContent = st === 'bcut' ? 'B컷 ✓' : 'B컷';
+  const map = { good: 'pick', bcut: 'hold', bad: 'reject' };
+  const cur = map[st] || 'none';
+  $$('#lbActions [data-lb-label]').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.lbLabel === cur));
+  });
+  const badge = $('#lbCullBadge');
+  if (badge) {
+    const names = { pick: '채택', hold: 'B컷', reject: '탈락' };
+    badge.innerHTML = cur !== 'none'
+      ? `<span class="cull-pill" data-label="${cur}">${names[cur]}</span>`
+      : `<span class="cull-none-tag">미분류</span>`;
   }
-  $('#lbBad').className = `btn ${st === 'bad' ? 'btn-bad' : ''} btn-sm`;
-  $('#lbBad').textContent = st === 'bad' ? '탈락 ✓' : '탈락';
 }
 window.syncLightboxState = syncLightboxState;
+let _lbAutoTimer = null;
+function _lbApplyCull(label) {
+  if (!_lbItem || !window.CULL) return;
+  const targetPath = _lbItem.path;
+  window.CULL.setLabel(targetPath, label);
+  syncLightboxState();
+  clearTimeout(_lbAutoTimer);
+  // 오토세이버 보관함처럼 채택/B컷/탈락 선택 시 160ms 후 자동으로 다음 장으로 넘김
+  if (label && window.CULL.stepLightbox) {
+    _lbAutoTimer = setTimeout(() => {
+      if (_lbItem && _lbItem.path === targetPath) window.CULL.stepLightbox(targetPath, 1);
+    }, 160);
+  }
+}
 function closeLightbox() {
+  clearTimeout(_lbAutoTimer);
   _lbSeq++;
   $('#lightbox').classList.remove('show');
+  $('#lightbox').dataset.actual = 'false';
   $('#lbImg').src = '';
   _lbItem = null;
 }
 $('#lbClose').onclick = closeLightbox;
-$('#lightbox').onclick = e => { if (e.target === $('#lightbox')) closeLightbox(); };
-if ($('#lbPrev')) $('#lbPrev').onclick = () => { if (_lbItem && window.CULL && window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, -1); };
-if ($('#lbNext')) $('#lbNext').onclick = () => { if (_lbItem && window.CULL && window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, 1); };
-$('#lbGood').onclick = () => {
-  if (_lbItem && window.CULL) {
-    window.CULL.markItem(_lbItem.path, 'good');
-    syncLightboxState();
-  }
-};
-if ($('#lbBcut')) {
-  $('#lbBcut').onclick = () => {
-    if (_lbItem && window.CULL) {
-      window.CULL.markItem(_lbItem.path, 'bcut');
-      syncLightboxState();
+if ($('#lbStage')) {
+  $('#lbStage').onclick = e => {
+    if (e.target.closest('#lbImg')) {
+      const box = $('#lightbox');
+      box.dataset.actual = String(box.dataset.actual !== 'true');
+    } else {
+      closeLightbox();
     }
   };
 }
-$('#lbBad').onclick = () => {
-  if (_lbItem && window.CULL) {
-    window.CULL.markItem(_lbItem.path, 'bad');
-    syncLightboxState();
-  }
-};
+if ($('#lbPrev')) $('#lbPrev').onclick = () => { if (_lbItem && window.CULL && window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, -1); };
+if ($('#lbNext')) $('#lbNext').onclick = () => { if (_lbItem && window.CULL && window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, 1); };
+$('#lbGood').onclick = () => _lbApplyCull('good');
+if ($('#lbBcut')) $('#lbBcut').onclick = () => _lbApplyCull('bcut');
+$('#lbBad').onclick = () => _lbApplyCull('bad');
+if ($('#lbNone')) $('#lbNone').onclick = () => _lbApplyCull(null);
 $('#lbNai').onclick = () => { if (_lbItem) { const p = _lbItem.path; closeLightbox(); jumpToNai(p); } };
 
 /* 줌 & 비교 슬라이더 공용 헬퍼 */
@@ -867,19 +903,25 @@ document.addEventListener('keydown', e => {
     return;
   }
   if ($('#lightbox').classList.contains('show')) {
-    if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); return; }
+    if (e.key === 'Escape' || e.key === ' ') { e.preventDefault(); closeLightbox(); return; }
     if (_lbItem && _lbItem._fromCull && window.CULL) {
-      if (e.key === 'ArrowLeft') { e.preventDefault(); if (window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, -1); return; }
-      if (e.key === 'ArrowRight') { e.preventDefault(); if (window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, 1); return; }
-      const lk = e.key.toLowerCase();
-      if (lk === 'a' || lk === '1') { e.preventDefault(); window.CULL.markItem(_lbItem.path, 'good'); syncLightboxState(); return; }
-      if (lk === 'b' || lk === '2') { e.preventDefault(); window.CULL.markItem(_lbItem.path, 'bcut'); syncLightboxState(); return; }
-      if (lk === 'x' || lk === '3') { e.preventDefault(); window.CULL.markItem(_lbItem.path, 'bad'); syncLightboxState(); return; }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); if (window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, -1); return; }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); if (window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, 1); return; }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const c = e.code || '';
+        if (c === 'KeyQ' || c === 'KeyP') { e.preventDefault(); _lbApplyCull('good'); return; }
+        if (c === 'KeyW') { e.preventDefault(); _lbApplyCull('bcut'); return; }
+        if (c === 'KeyE' || c === 'KeyX') { e.preventDefault(); _lbApplyCull('bad'); return; }
+        if (c === 'KeyR' || c === 'KeyU') { e.preventDefault(); _lbApplyCull(null); return; }
+      }
     }
     return;
   }
+  if ($('#cullCompare') && !$('#cullCompare').classList.contains('hidden') && window.CULL && window.CULL.onCompareKeyDown) {
+    if (window.CULL.onCompareKeyDown(e)) return;
+  }
   if (e.key === 'Escape') {
-    for (const id of ['#prefsScrim', '#exportScrim', '#renameScrim']) {
+    for (const id of ['#prefsScrim', '#exportScrim', '#renameScrim', '#cullExportScrim']) {
       const el = $(id);
       if (el && el.classList.contains('show')) { e.preventDefault(); el.classList.remove('show'); return; }
     }
