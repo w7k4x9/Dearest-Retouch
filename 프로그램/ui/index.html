@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>보정 작업실</title>
-<link rel="stylesheet" href="styles.css?v=222">
+<link rel="stylesheet" href="styles.css?v=231">
 </head>
 <body>
 <div class="app">
@@ -174,10 +174,10 @@
                   </div>
                   <button class="btn btn-sm" id="btnApplyCut" style="width:100%;margin-top:4px;">55점 미만 일괄 탈락</button>
                   <div class="row mt-8">
-                    <button class="btn btn-bad btn-sm" style="flex:1" id="btnBulkReject">목록 전체 탈락</button>
-                    <button class="btn btn-good btn-sm" style="flex:1" id="btnBulkApprove">전체 합격</button>
+                    <button class="btn btn-bad btn-sm" style="flex:1" id="btnBulkReject">목록 탈락</button>
+                    <button class="btn btn-good btn-sm" style="flex:1" id="btnBulkApprove">전체 A컷</button>
                   </div>
-                  <div class="tiny mt-6">Shift+클릭으로 구간을 한 번에 선택할 수 있어요.</div>
+                  <div class="tiny mt-6">여러 장 선택 가능 · 다시 누르면 해제 · Shift+클릭 범위 지정</div>
                 </div>
               </div>
 
@@ -200,16 +200,20 @@
               <div class="row-between" id="cullSummary" style="font-size:12px;color:var(--text2);">
                 <span>폴더를 넣고 분석을 시작하세요</span>
               </div>
-              <div class="row hidden" id="cullPostBtns" style="gap:6px;">
+              <div class="row-between hidden" id="cullIncludeBcutRow" style="font-size:11.5px;color:var(--text2);">
+                <label class="sw"><input type="checkbox" id="cullIncludeBcut"> 보정으로 넘길 때 B컷 포함</label>
+              </div>
+              <div class="row hidden" id="cullPostBtns" style="gap:5px;flex-wrap:wrap;">
+                <button class="btn btn-warn btn-sm hidden" style="flex:1" id="btnCullMoveBcut" disabled>_B컷 이동</button>
                 <button class="btn btn-bad btn-sm" style="flex:1" id="btnCullMoveBad" disabled>_탈락 이동</button>
-                <button class="btn btn-sm" id="btnCullExportTxt" disabled>.txt 목록</button>
+                <button class="btn btn-sm" id="btnCullExportTxt" disabled>.txt</button>
                 <button class="btn btn-sm hidden" id="btnCullUndoMove">되돌리기</button>
               </div>
               <div class="row" style="gap:6px;">
                 <button class="btn btn-primary btn-lg" id="btnCullRun">내 안목으로 분석</button>
                 <button class="btn btn-bad btn-lg hidden" id="btnCullStop">분석 중지</button>
               </div>
-              <button class="btn btn-good btn-lg hidden" id="btnCullToRetouch" disabled>합격본 보정으로 넘기기 →</button>
+              <button class="btn btn-good btn-lg hidden" id="btnCullToRetouch" disabled>A컷 보정으로 넘기기 →</button>
             </div>
           </aside>
         </div>
@@ -1002,10 +1006,13 @@
 <div class="lightbox" id="lightbox">
   <img id="lbImg" alt="">
   <div class="lightbox-bar">
+    <button class="btn btn-sm hidden" id="lbPrev" title="이전 이미지 (←)">◀</button>
+    <button class="btn btn-sm hidden" id="lbNext" title="다음 이미지 (→)">▶</button>
     <strong id="lbName" style="font-size:12.5px;"></strong>
     <span class="muted" id="lbMeta"></span>
-    <button class="btn btn-good btn-sm" id="lbGood">합격</button>
-    <button class="btn btn-bad btn-sm" id="lbBad">탈락</button>
+    <button class="btn btn-sm" id="lbGood" title="A컷 토글 (A)">A컷</button>
+    <button class="btn btn-sm" id="lbBcut" title="B컷 토글 (B)">B컷</button>
+    <button class="btn btn-sm" id="lbBad" title="탈락 토글 (X)">탈락</button>
     <button class="btn btn-primary btn-sm" id="lbNai">찐빠보정</button>
     <button class="btn btn-sm" id="lbClose">닫기</button>
   </div>
@@ -1017,12 +1024,12 @@
 <div class="grip-b" data-grip="b"></div>
 <div class="grip-br" data-grip="br"></div>
 
-<script src="js/core.js?v=222"></script>
-<script src="js/cull.js?v=222"></script>
-<script src="js/liquify.js?v=222"></script>
-<script src="js/nai.js?v=222"></script>
-<script src="js/retouch.js?v=222"></script>
-<script src="js/crop.js?v=222"></script>
-<script src="js/review.js?v=222"></script>
+<script src="js/core.js?v=231"></script>
+<script src="js/cull.js?v=231"></script>
+<script src="js/liquify.js?v=231"></script>
+<script src="js/nai.js?v=231"></script>
+<script src="js/retouch.js?v=231"></script>
+<script src="js/crop.js?v=231"></script>
+<script src="js/review.js?v=231"></script>
 </body>
 </html>

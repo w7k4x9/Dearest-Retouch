@@ -593,9 +593,10 @@ class Api:
         fb = selector.record_feedback(path, label)
         return dict(ok=True, feedback=fb)
 
-    def cull_save_session(self, picks_list, rejects_list):
-        """셀렉 합격/탈락 상태를 디스크(edits.json)에 자동 저장해 재시작해도 100% 복구."""
+    def cull_save_session(self, picks_list, rejects_list, bcuts_list=None):
+        """셀렉 A컷/B컷/탈락 상태를 디스크(edits.json)에 자동 저장해 재시작해도 100% 복구."""
         self._edits['cull_picks'] = list(picks_list or [])
+        self._edits['cull_bcuts'] = list(bcuts_list or [])
         self._edits['cull_rejects'] = list(rejects_list or [])
         self._write_edits()
         return True
@@ -603,6 +604,7 @@ class Api:
     def cull_load_session(self):
         return dict(
             picks=list(self._edits.get('cull_picks') or []),
+            bcuts=list(self._edits.get('cull_bcuts') or []),
             rejects=list(self._edits.get('cull_rejects') or []),
         )
 
@@ -638,16 +640,19 @@ class Api:
         self._write_edits(immediate=True)
         return dict(ok=True, kept=len(kept_paths or []), excluded=len(excl), sources=self._sources_view())
 
-    def cull_move_rejected(self, paths):
-        """탈락 파일들을 각 폴더 안의 '_탈락' 하위 폴더로 안전 이동 (실행취소 가능)."""
+    def cull_move_rejected(self, paths, folder_name='_탈락'):
+        """선택한 파일들을 각 폴더 안의 하위 폴더('_탈락' 또는 '_B컷')로 안전 이동 (실행취소 가능)."""
         if self._culling:
             return dict(ok=False, why='분석이 끝난 뒤에 이동해 주세요')
+        sub = (folder_name or '_탈락').strip().replace('/', '').replace('\\', '')
+        if not sub or sub in ('.', '..'):
+            sub = '_탈락'
         moved, errors = [], []
         for p in (paths or []):
             if not os.path.isfile(p):
                 continue
             d, name = os.path.split(p)
-            dst_dir = os.path.join(d, '_탈락')
+            dst_dir = os.path.join(d, sub)
             os.makedirs(dst_dir, exist_ok=True)
             dst = os.path.join(dst_dir, name)
             if os.path.exists(dst):
@@ -672,6 +677,7 @@ class Api:
         return dict(
             ok=True,
             moved=len(moved),
+            folder=sub,
             moved_paths=[old for old, _ in moved],
             errors=errors,
             can_undo=bool(self._cull_move_log),

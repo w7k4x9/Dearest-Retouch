@@ -324,6 +324,8 @@ select option { background: var(--sheet); color: var(--text); }
 .btn-primary:hover:not(:disabled) { filter: brightness(0.95); }
 .btn-good { background: var(--good-bg); color: var(--good-tx); box-shadow: none; font-weight: 600; }
 .btn-good:hover:not(:disabled) { background: rgba(40, 205, 65, 0.22); filter: none; }
+.btn-warn { background: var(--warn-bg); color: var(--warn-tx); box-shadow: none; font-weight: 600; }
+.btn-warn:hover:not(:disabled) { background: rgba(255, 149, 0, 0.24); filter: none; }
 .btn-bad { background: var(--bad-bg); color: var(--bad-tx); box-shadow: none; font-weight: 600; }
 .btn-bad:hover:not(:disabled) { background: rgba(255, 59, 48, 0.20); filter: none; }
 .btn-ghost { background: transparent; box-shadow: none; color: var(--text2); font-weight: 500; }
@@ -472,6 +474,7 @@ input[type="range"].hue::-webkit-slider-thumb {
 }
 .cull-card:hover { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.10); }
 .cull-card.picked { border-color: var(--good); }
+.cull-card.bcut { border-color: var(--warn); }
 .cull-card.rejected { opacity: 0.38; border-color: var(--bad); }
 .cull-card.tier-bad { border-color: rgba(255, 59, 48, 0.45); }
 
@@ -516,8 +519,8 @@ input[type="range"].hue::-webkit-slider-thumb {
 .cull-fname { font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .cull-note { font-size: 10.5px; color: var(--bad-tx); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 14px; }
 .cull-note.muted { color: var(--text3); }
-.cull-card-acts { display: flex; gap: 5px; }
-.cull-card-acts .btn { flex: 1; }
+.cull-card-acts { display: flex; gap: 4px; }
+.cull-card-acts .btn { flex: 1; padding: 0 5px; font-size: 11px; }
 
 /* ================= STAGE + INSPECTOR (NAI / RETOUCH / CROP) ================= */
 .studio-split { flex: 1; min-height: 0; min-width: 0; display: flex; }

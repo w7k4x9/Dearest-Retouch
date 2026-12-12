@@ -33,7 +33,7 @@ def _trace(line):
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, 'models', 'upscale_x4.onnx')
 EXTS = ('.webp', '.png', '.jpg', '.jpeg')
-SKIP_DIRS = {'이전', '_탈락'}
+SKIP_DIRS = {'이전', '_탈락', '_B컷'}
 
 # ------------------------------------------------------------------ 프리셋
 # tint: 중간~밝은 톤에 얹는 색 (Lab 색상각, 세기)  /  shadow: 그림자에만 얹는 색

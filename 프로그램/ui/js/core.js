@@ -101,11 +101,28 @@ function openLightbox(item) {
   $('#lbMeta').textContent = item.score != null
     ? (`${item.score}점` + (item._detail ? ` · ${item._detail}` : ''))
     : '';
-  $('#lbGood').textContent = item._isGroup ? '이것만 선택' : '합격';
-  $('#lbGood').classList.toggle('hidden', !item._fromCull);
-  $('#lbBad').classList.toggle('hidden', !item._fromCull);
+  const fromCull = !!item._fromCull;
+  $('#lbGood').classList.toggle('hidden', !fromCull);
+  if ($('#lbBcut')) $('#lbBcut').classList.toggle('hidden', !fromCull);
+  $('#lbBad').classList.toggle('hidden', !fromCull);
+  if ($('#lbPrev')) $('#lbPrev').classList.toggle('hidden', !fromCull);
+  if ($('#lbNext')) $('#lbNext').classList.toggle('hidden', !fromCull);
+  syncLightboxState();
   $('#lightbox').classList.add('show');
 }
+function syncLightboxState() {
+  if (!_lbItem || !_lbItem._fromCull || !window.CULL || !window.CULL.getState) return;
+  const st = window.CULL.getState(_lbItem.path);
+  $('#lbGood').className = `btn ${st === 'good' ? 'btn-good' : ''} btn-sm`;
+  $('#lbGood').textContent = st === 'good' ? 'A컷 ✓' : 'A컷';
+  if ($('#lbBcut')) {
+    $('#lbBcut').className = `btn ${st === 'bcut' ? 'btn-warn' : ''} btn-sm`;
+    $('#lbBcut').textContent = st === 'bcut' ? 'B컷 ✓' : 'B컷';
+  }
+  $('#lbBad').className = `btn ${st === 'bad' ? 'btn-bad' : ''} btn-sm`;
+  $('#lbBad').textContent = st === 'bad' ? '탈락 ✓' : '탈락';
+}
+window.syncLightboxState = syncLightboxState;
 function closeLightbox() {
   _lbSeq++;
   $('#lightbox').classList.remove('show');
@@ -114,14 +131,28 @@ function closeLightbox() {
 }
 $('#lbClose').onclick = closeLightbox;
 $('#lightbox').onclick = e => { if (e.target === $('#lightbox')) closeLightbox(); };
+if ($('#lbPrev')) $('#lbPrev').onclick = () => { if (_lbItem && window.CULL && window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, -1); };
+if ($('#lbNext')) $('#lbNext').onclick = () => { if (_lbItem && window.CULL && window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, 1); };
 $('#lbGood').onclick = () => {
   if (_lbItem && window.CULL) {
-    if (window.CULL.pickFromLightbox) window.CULL.pickFromLightbox(_lbItem.path);
-    else window.CULL.markItem(_lbItem.path, 'good');
+    window.CULL.markItem(_lbItem.path, 'good');
+    syncLightboxState();
   }
-  closeLightbox();
 };
-$('#lbBad').onclick = () => { if (_lbItem && window.CULL) window.CULL.markItem(_lbItem.path, 'bad'); closeLightbox(); };
+if ($('#lbBcut')) {
+  $('#lbBcut').onclick = () => {
+    if (_lbItem && window.CULL) {
+      window.CULL.markItem(_lbItem.path, 'bcut');
+      syncLightboxState();
+    }
+  };
+}
+$('#lbBad').onclick = () => {
+  if (_lbItem && window.CULL) {
+    window.CULL.markItem(_lbItem.path, 'bad');
+    syncLightboxState();
+  }
+};
 $('#lbNai').onclick = () => { if (_lbItem) { const p = _lbItem.path; closeLightbox(); jumpToNai(p); } };
 
 /* 줌 & 비교 슬라이더 공용 헬퍼 */
@@ -836,7 +867,15 @@ document.addEventListener('keydown', e => {
     return;
   }
   if ($('#lightbox').classList.contains('show')) {
-    if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); return; }
+    if (_lbItem && _lbItem._fromCull && window.CULL) {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); if (window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, -1); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); if (window.CULL.stepLightbox) window.CULL.stepLightbox(_lbItem.path, 1); return; }
+      const lk = e.key.toLowerCase();
+      if (lk === 'a' || lk === '1') { e.preventDefault(); window.CULL.markItem(_lbItem.path, 'good'); syncLightboxState(); return; }
+      if (lk === 'b' || lk === '2') { e.preventDefault(); window.CULL.markItem(_lbItem.path, 'bcut'); syncLightboxState(); return; }
+      if (lk === 'x' || lk === '3') { e.preventDefault(); window.CULL.markItem(_lbItem.path, 'bad'); syncLightboxState(); return; }
+    }
     return;
   }
   if (e.key === 'Escape') {
