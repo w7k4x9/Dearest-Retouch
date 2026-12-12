@@ -708,12 +708,37 @@ details.sec[open] > .sec-h .chev { transform: rotate(0deg); }
 .nai-char-list { display: flex; flex-direction: column; gap: 8px; }
 .nai-char-card { background: var(--panel); border-radius: 8px; padding: 8px 9px; }
 .liq-canvas { display: block; max-width: 100%; max-height: 100%; cursor: none; touch-action: none; }
+.liq-prev-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; z-index: 4; pointer-events: none; }
 .liq-cursor {
   position: absolute; pointer-events: none; display: none; z-index: 10;
   border-radius: 50%; border: 1.5px solid #fff;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.35);
   transform: translate(-50%, -50%);
 }
+.liq-cursor.fix { border-color: #60a5fa; background: rgba(59, 130, 246, 0.18); }
+.liq-cursor.erase { border-color: #fde047; background: rgba(250, 204, 21, 0.14); }
+
+/* 머리/어깨 핀 지정 오버레이 */
+.pin-layer { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
+.pin-layer.click-place { pointer-events: auto; cursor: crosshair; }
+.pin-dot {
+  position: absolute; width: 18px; height: 18px; border-radius: 50%;
+  border: 2.5px solid #fff; box-shadow: 0 2px 7px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%); pointer-events: auto; cursor: grab;
+  display: grid; place-items: center; touch-action: none;
+}
+.pin-dot:active { cursor: grabbing; transform: translate(-50%, -50%) scale(1.14); }
+.pin-dot.head { background: #28CD41; }
+.pin-dot.sh-l { background: #007AFF; }
+.pin-dot.sh-r { background: #FF9500; }
+.pin-dot.unsure { opacity: 0.78; border-style: dashed; }
+.pin-lbl {
+  position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  margin-top: 4px; padding: 1px 6px; border-radius: 99px; white-space: nowrap;
+  background: rgba(20, 20, 24, 0.78); color: #fff; font-size: 10px; font-weight: 600;
+  pointer-events: none;
+}
+.btn-pin-on { background: var(--accent) !important; color: #fff !important; box-shadow: none !important; }
 
 /* Crop */
 .crop-box-wrap { position: relative; display: inline-block; line-height: 0; box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18); border-radius: 3px; overflow: hidden; }

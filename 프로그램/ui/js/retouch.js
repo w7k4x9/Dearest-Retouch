@@ -14,7 +14,8 @@ window.RETOUCH = (() => {
     nose: true, nose_amt: 1, nose_sens: 1.1,
     bg: true, bg_blur: 0.3, bg_desat: 0.25,
     head: false, head_amt: 0.05, head_top: 0.05, head_fill: true,
-    widen: false, widen_amt: 0.07,
+    widen: false, widen_amt: 0.07, widen_split: false, widen_l: 0.07, widen_r: 0.07,
+    bg_fill_mode: 'lama',
     neck: false, neck_amt: 0.2,
     faceshape: false, face_w: 0, face_jaw: 0, face_gap: 0, face_eye: 0, face_mid: 0,
     erase: false, show_mask: false,
@@ -24,10 +25,15 @@ window.RETOUCH = (() => {
   let opts = { upscale: true, skip_w: 2000, skip_done: false, mode: 'new', out_dir: null, version: '1.0.0' };
   let viewMode = 'split';
   let zoomer = null;
-  let natW = 0;
+  let natW = 0, natH = 0;
   let prevTimer = null;
   let refineTimer = null;
   let reqSeq = 0;
+  let pinMode = null;       // null | 'head' | 'shoulder'
+  let curPer = {};
+  let autoHeadC = null;     // [nx, ny] (이미지 너비 기준)
+  let autoSh = null;        // [[lx, ly], [rx, ry]]
+  let shUnsure = false;
 
   const SWATCHES = {
     '보정 없음': '#b0b3b8', '싱그러운 캠퍼스': '#38bdf8',
@@ -275,7 +281,27 @@ window.RETOUCH = (() => {
     $('#rtCoreFxTag').textContent = coreOn.length ? coreOn.join(' · ') : '꺼짐';
 
     $('#fxHead').checked = !!fx.head; $('#fxHeadAmt').value = fx.head_amt; $('#vHeadAmt').textContent = Math.round(fx.head_amt * 100) + '%';
-    $('#fxWiden').checked = !!fx.widen; $('#fxWidenAmt').value = fx.widen_amt; $('#vWidenAmt').textContent = Math.round(fx.widen_amt * 100) + '%';
+    if ($('#fxHeadBox')) $('#fxHeadBox').classList.toggle('hidden', !fx.head);
+    if ($('#fxHeadTop')) { $('#fxHeadTop').value = fx.head_top ?? 0.05; $('#vHeadTop').textContent = Math.round((fx.head_top ?? 0.05) * 100) + '%'; }
+
+    $('#fxWiden').checked = !!fx.widen;
+    const wSplit = !!fx.widen_split;
+    const wL = fx.widen_l ?? fx.widen_amt;
+    const wR = fx.widen_r ?? fx.widen_amt;
+    $('#fxWidenAmt').value = fx.widen_amt;
+    $('#fxWidenAmt').classList.toggle('hidden', wSplit);
+    $('#vWidenAmt').textContent = wSplit ? `좌${Math.round(wL * 100)}/우${Math.round(wR * 100)}%` : Math.round(fx.widen_amt * 100) + '%';
+    if ($('#fxWidenBox')) $('#fxWidenBox').classList.toggle('hidden', !fx.widen);
+    if ($('#fxWidenSplit')) $('#fxWidenSplit').checked = wSplit;
+    if ($('#fxWidenSplitBox')) $('#fxWidenSplitBox').classList.toggle('hidden', !wSplit);
+    if ($('#fxWidenL')) { $('#fxWidenL').value = wL; $('#vWidenL').textContent = Math.round(wL * 100) + '%'; }
+    if ($('#fxWidenR')) { $('#fxWidenR').value = wR; $('#vWidenR').textContent = Math.round(wR * 100) + '%'; }
+
+    if ($('#fxBgFillMode')) $('#fxBgFillMode').value = fx.bg_fill_mode || 'lama';
+    if ($('#btnRtNaiBgPreview')) {
+      $('#btnRtNaiBgPreview').classList.toggle('hidden', fx.bg_fill_mode !== 'nai' || (!fx.head && !fx.widen));
+    }
+
     $('#fxNeck').checked = !!fx.neck; $('#fxNeckAmt').value = fx.neck_amt; $('#vNeckAmt').textContent = Math.round(fx.neck_amt * 100) + '%';
     $('#fxFaceShape').checked = !!fx.faceshape; $('#fxFaceBox').classList.toggle('hidden', !fx.faceshape);
     $('#fxFw').value = fx.face_w; $('#vFw').textContent = fx.face_w;
@@ -286,12 +312,13 @@ window.RETOUCH = (() => {
 
     const advOn = [];
     if (fx.head) advOn.push('머리');
-    if (fx.widen) advOn.push('어깨');
+    if (fx.widen) advOn.push(wSplit ? '어깨(좌/우)' : '어깨');
     if (fx.neck) advOn.push('목');
     if (fx.faceshape) advOn.push('얼굴형');
     if (fx.erase) advOn.push('인물제거');
     $('#rtAdvTag').textContent = advOn.length ? advOn.join('·') : '꺼짐';
     $('#rtAdvTag').classList.toggle('on', advOn.length > 0);
+    updatePinUI();
     if (window.syncAllRangeFills) window.syncAllRangeFills();
   }
 
@@ -403,7 +430,74 @@ window.RETOUCH = (() => {
     bindChk('#fxNose', 'nose'); bindRng('#fxNoseAmt', 'nose_amt'); bindRng('#fxNoseSens', 'nose_sens');
     bindChk('#fxBg', 'bg'); bindRng('#fxBgBlur', 'bg_blur'); bindRng('#fxBgDesat', 'bg_desat');
     bindChk('#fxHead', 'head'); bindRng('#fxHeadAmt', 'head_amt');
+    if ($('#fxHeadTop')) bindRng('#fxHeadTop', 'head_top');
     bindChk('#fxWiden', 'widen'); bindRng('#fxWidenAmt', 'widen_amt');
+    if ($('#fxWidenSplit')) {
+      $('#fxWidenSplit').onchange = e => {
+        fx.widen_split = e.target.checked;
+        if (fx.widen_split && fx.widen_l == null && fx.widen_r == null) {
+          fx.widen_l = fx.widen_amt; fx.widen_r = fx.widen_amt;
+        }
+        syncFxUI(); schedulePreview(false); saveLastSoon();
+      };
+    }
+    if ($('#fxWidenL')) bindRng('#fxWidenL', 'widen_l');
+    if ($('#fxWidenR')) bindRng('#fxWidenR', 'widen_r');
+    if ($('#fxBgFillMode')) {
+      $('#fxBgFillMode').onchange = e => {
+        fx.bg_fill_mode = e.target.value;
+        syncFxUI();
+        saveLastSoon();
+        if (fx.bg_fill_mode === 'nai') {
+          toast('저장(일괄 처리) 시 NAI API로 빈 배경을 메웁니다. 미리보기 버튼으로 먼저 확인해 보세요.');
+        }
+      };
+    }
+    if ($('#btnRtNaiBgPreview')) {
+      $('#btnRtNaiBgPreview').onclick = () => runPreview('full', { useNaiBg: true });
+    }
+    if ($('#btnHeadPin')) {
+      $('#btnHeadPin').onclick = () => {
+        pinMode = (pinMode === 'head' ? null : 'head');
+        if (pinMode === 'head') {
+          if (!fx.head) { fx.head = true; syncFxUI(); schedulePreview(false); saveLastSoon(); }
+          if (viewMode === 'side') { viewMode = 'split'; syncViewButtons(); }
+        }
+        updatePinUI();
+      };
+    }
+    if ($('#btnHeadPinReset')) {
+      $('#btnHeadPinReset').onclick = async () => {
+        if (!APP.curPath) return;
+        const c = Object.assign({}, curPer);
+        delete c.head_c;
+        await savePer(c);
+        toast('머리 중심을 자동 인식으로 되돌렸어요');
+      };
+    }
+    if ($('#btnShPin')) {
+      $('#btnShPin').onclick = () => {
+        pinMode = (pinMode === 'shoulder' ? null : 'shoulder');
+        if (pinMode === 'shoulder') {
+          if (!fx.widen) { fx.widen = true; syncFxUI(); schedulePreview(false); saveLastSoon(); }
+          if (viewMode === 'side') { viewMode = 'split'; syncViewButtons(); }
+        }
+        updatePinUI();
+      };
+    }
+    if ($('#btnShPinReset')) {
+      $('#btnShPinReset').onclick = async () => {
+        if (!APP.curPath) return;
+        const c = Object.assign({}, curPer);
+        delete c.sh;
+        await savePer(c);
+        toast('어깨 위치를 자동 인식으로 되돌렸어요');
+      };
+    }
+    if ($('#btnJumpErase')) {
+      $('#btnJumpErase').onclick = () => jumpToLiquify(APP.curPath, 'erase');
+    }
+    bindPinLayer();
     bindChk('#fxNeck', 'neck'); bindRng('#fxNeckAmt', 'neck_amt');
     bindChk('#fxFaceShape', 'faceshape');
     bindRng('#fxFw', 'face_w'); bindRng('#fxFjaw', 'face_jaw'); bindRng('#fxFeye', 'face_eye'); bindRng('#fxFmid', 'face_mid');
@@ -413,10 +507,7 @@ window.RETOUCH = (() => {
       if (!APP.curPath) return;
       const cur = (await api('per_get', APP.curPath)) || {};
       cur.off = e.target.checked;
-      const keys = await api('per_set', APP.curPath, cur);
-      APP.perKeys = new Set(keys);
-      renderAllStrips();
-      schedulePreview(false);
+      await savePer(cur);
     };
 
     // 캐릭터 색 입력 바인딩
@@ -507,6 +598,7 @@ window.RETOUCH = (() => {
       $('#rtBeforeClip').classList.remove('hidden');
       $('#rtDivider').classList.remove('hidden');
     }
+    renderPins();
   }
 
   function renderExportPills() {
@@ -532,21 +624,196 @@ window.RETOUCH = (() => {
     }
   }
 
-  async function runPreview(quality) {
+  async function savePer(nextPer) {
+    if (!APP.curPath) return;
+    curPer = nextPer || {};
+    const keys = await api('per_set', APP.curPath, curPer);
+    APP.perKeys = new Set(keys);
+    renderAllStrips();
+    updatePinUI();
+    schedulePreview(false);
+  }
+
+  function normFromEvent(e) {
+    const img = $('#rtAfterImg');
+    if (!img) return null;
+    const r = img.getBoundingClientRect();
+    if (r.width < 10 || r.height < 10) return null;
+    const asp = r.height / r.width;
+    return [
+      Math.max(0.02, Math.min(0.98, (e.clientX - r.left) / r.width)),
+      Math.max(0.02, Math.min(asp - 0.02, (e.clientY - r.top) / r.width)),
+    ];
+  }
+
+  function pinCssPos(pt) {
+    const asp = (natW > 0 && natH > 0) ? (natW / natH) : 1;
+    return {
+      left: (pt[0] * 100).toFixed(3) + '%',
+      top: (pt[1] * asp * 100).toFixed(3) + '%',
+    };
+  }
+
+  function updatePinUI() {
+    const isH = pinMode === 'head';
+    const isS = pinMode === 'shoulder';
+    if ($('#btnHeadPin')) {
+      $('#btnHeadPin').classList.toggle('btn-pin-on', isH);
+      $('#btnHeadPin').textContent = isH ? '머리 핀 지정 중 (완료)' : '머리 핀 지정';
+    }
+    if ($('#btnHeadPinReset')) $('#btnHeadPinReset').classList.toggle('hidden', !(curPer && curPer.head_c));
+    if ($('#headPinMsg')) {
+      if (isH) $('#headPinMsg').textContent = '이미지에서 머리 중심을 클릭하거나 초록 핀을 끌어 맞추세요.';
+      else if (curPer && curPer.head_c) $('#headPinMsg').textContent = '이 장은 직접 찍은 머리 핀을 사용 중입니다.';
+      else $('#headPinMsg').textContent = '';
+    }
+    if ($('#btnShPin')) {
+      $('#btnShPin').classList.toggle('btn-pin-on', isS);
+      $('#btnShPin').textContent = isS ? '어깨 핀 지정 중 (완료)' : '어깨 핀 지정';
+    }
+    if ($('#btnShPinReset')) $('#btnShPinReset').classList.toggle('hidden', !(curPer && curPer.sh));
+    if ($('#shPinMsg')) {
+      if (isS) $('#shPinMsg').textContent = '파랑(왼)·주황(오른) 핀을 원하는 어깨 위치로 끌어 맞추세요.';
+      else if (curPer && curPer.sh) $('#shPinMsg').textContent = '이 장은 직접 맞춘 어깨 핀을 사용 중입니다.';
+      else if (shUnsure) $('#shPinMsg').textContent = '어깨 자동 인식이 불확실합니다. 어깨 핀 지정으로 맞춰 주세요.';
+      else $('#shPinMsg').textContent = '';
+    }
+    renderPins();
+  }
+
+  function renderPins() {
+    const layer = $('#rtPinLayer');
+    if (!layer) return;
+    if (!pinMode || !APP.curPath || viewMode === 'side') {
+      layer.classList.add('hidden');
+      layer.classList.remove('click-place');
+      layer.innerHTML = '';
+      return;
+    }
+    layer.classList.remove('hidden');
+    layer.classList.toggle('click-place', pinMode === 'head');
+    layer.innerHTML = '';
+
+    const aspH = (natW > 0 && natH > 0) ? (natH / natW) : 1;
+    if (pinMode === 'head') {
+      const pt = (curPer && curPer.head_c) || autoHeadC || [0.5, 0.32 * aspH];
+      const pos = pinCssPos(pt);
+      const dot = document.createElement('div');
+      dot.className = 'pin-dot head';
+      dot.dataset.kind = 'head';
+      dot.style.left = pos.left;
+      dot.style.top = pos.top;
+      dot.innerHTML = '<span class="pin-lbl">머리 중심</span>';
+      layer.appendChild(dot);
+    } else if (pinMode === 'shoulder') {
+      const sh = (curPer && curPer.sh) || autoSh || [[0.34, 0.55 * aspH], [0.66, 0.55 * aspH]];
+      const unsure = !(curPer && curPer.sh) && (!autoSh || shUnsure);
+      [
+        { idx: 0, cls: 'sh-l', lbl: '왼 어깨', pt: sh[0] },
+        { idx: 1, cls: 'sh-r', lbl: '오른 어깨', pt: sh[1] },
+      ].forEach(it => {
+        const pos = pinCssPos(it.pt);
+        const dot = document.createElement('div');
+        dot.className = 'pin-dot ' + it.cls + (unsure ? ' unsure' : '');
+        dot.dataset.kind = 'sh';
+        dot.dataset.idx = String(it.idx);
+        dot.style.left = pos.left;
+        dot.style.top = pos.top;
+        dot.innerHTML = `<span class="pin-lbl">${it.lbl}</span>`;
+        layer.appendChild(dot);
+      });
+    }
+  }
+
+  function bindPinLayer() {
+    const layer = $('#rtPinLayer');
+    if (!layer) return;
+    let dragDot = null;
+    let curPt = null;
+
+    layer.onpointerdown = e => {
+      const dot = e.target.closest('.pin-dot');
+      if (dot) {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDot = dot;
+        dot.setPointerCapture(e.pointerId);
+        curPt = normFromEvent(e);
+        return;
+      }
+      // 머리 핀 모드에서 이미지 빈 곳을 클릭하면 즉시 그 위치로 머리 중심 이동
+      if (pinMode === 'head' && e.button === 0) {
+        const pt = normFromEvent(e);
+        if (!pt) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const next = Object.assign({}, curPer, { head_c: pt });
+        savePer(next);
+      }
+    };
+
+    layer.onpointermove = e => {
+      if (!dragDot) return;
+      const pt = normFromEvent(e);
+      if (!pt) return;
+      curPt = pt;
+      const pos = pinCssPos(pt);
+      dragDot.style.left = pos.left;
+      dragDot.style.top = pos.top;
+    };
+
+    layer.onpointerup = async e => {
+      if (!dragDot) return;
+      const dot = dragDot;
+      const pt = curPt || normFromEvent(e);
+      dragDot = null;
+      curPt = null;
+      if (!pt) return;
+      const kind = dot.dataset.kind;
+      if (kind === 'head') {
+        await savePer(Object.assign({}, curPer, { head_c: pt }));
+      } else if (kind === 'sh') {
+        const idx = parseInt(dot.dataset.idx, 10);
+        const aspH = (natW > 0 && natH > 0) ? (natH / natW) : 1;
+        const base = (curPer && curPer.sh)
+          ? [curPer.sh[0].slice(), curPer.sh[1].slice()]
+          : (autoSh ? [autoSh[0].slice(), autoSh[1].slice()] : [[0.34, 0.55 * aspH], [0.66, 0.55 * aspH]]);
+        base[idx] = pt;
+        await savePer(Object.assign({}, curPer, { sh: base }));
+      }
+    };
+  }
+
+  async function runPreview(quality, extra = {}) {
     if (!APP.curPath || APP.tab !== 'retouch') return;
     const mySeq = ++reqSeq;
     const p = APP.curPath;
+    const useNaiBg = !!extra.useNaiBg;
+    const spinSpan = $('#rtSpin') ? $('#rtSpin').querySelector('span:last-child') : null;
+    if (spinSpan) spinSpan.textContent = useNaiBg ? 'NAI API로 빈 배경 인페인팅 중…' : '계산 중…';
     $('#rtSpin').classList.add('show');
-    const per = await api('per_get', p);
-    $('#perOffBody').checked = !!(per && per.off);
-    const fxSend = Object.assign({}, fx, { colors, per: per || {} });
+    const per = (await api('per_get', p)) || {};
+    curPer = per;
+    $('#perOffBody').checked = !!per.off;
+    const fxSend = Object.assign({}, fx, {
+      colors,
+      per,
+      use_nai_bg: useNaiBg,
+      nai_model: ($('#naiModel') && $('#naiModel').value) || 'nai-diffusion-4-5-full',
+    });
     const r = await api('preview', p, params, 1600, true, fxSend, quality);
     if (mySeq !== reqSeq) return;
     $('#rtSpin').classList.remove('show');
+    if (spinSpan) spinSpan.textContent = '계산 중…';
     if (!r || r.stale) return;
     if (r.error) { toast('미리보기 오류: ' + r.error, 'bad'); return; }
 
     natW = r.w || 0;
+    natH = r.h || 0;
+    autoHeadC = r.head_c || null;
+    autoSh = r.sh || null;
+    shUnsure = !!r.sh_unsure;
+
     $('#rtAfterImg').src = r.after;
     $('#rtSideAfter').src = r.after;
     if (r.before) {
@@ -557,14 +824,18 @@ window.RETOUCH = (() => {
     if (r.who) tags.push(`캐릭터: ${r.who}`);
     if (r.nose === 'noface') tags.push('코 광택: 얼굴 미검출');
     else if (r.nose && r.nose.startsWith('fixed:')) tags.push(`광택 ${r.nose.split(':')[1]}곳 제거`);
+    if (r.widen_warn) tags.push(`어깨: ${r.widen_warn}`);
     $('#rtStatusBadge').textContent = tags.join(' · ');
     $('#rtWhoTag').textContent = r.who || '';
+    if (useNaiBg) toast('NAI 빈 배경 메우기 미리보기 완료!', 'good');
     syncViewButtons();
+    updatePinUI();
     zoomer.applySplit();
   }
 
   async function selectPath(path) {
     APP.curPath = path;
+    curPer = {}; autoHeadC = null; autoSh = null; shUnsure = false;
     syncStripActive();
     if (!path) {
       $('#rtFileName').textContent = '이미지 선택 없음';
@@ -602,7 +873,10 @@ window.RETOUCH = (() => {
     const ok = await ask('일괄 처리 시작', `${activeN}장을 처리할까요?\n- 프리셋: ${curPreset}\n- 2배 확대: ${opts.upscale ? 'ON' : 'OFF'}\n- ${modeDesc}`, { okText: `${activeN}장 처리 시작` });
     if (!ok) return;
 
-    const fullOpts = Object.assign({}, opts, fx, { colors });
+    const fullOpts = Object.assign({}, opts, fx, {
+      colors,
+      nai_model: ($('#naiModel') && $('#naiModel').value) || 'nai-diffusion-4-5-full',
+    });
     delete fullOpts.show_mask;
     showRunModal(`${activeN}장 일괄 보정 중…`);
     const started = await api('start', params, fullOpts);

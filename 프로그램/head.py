@@ -489,16 +489,16 @@ def shrink(rgb, L, amount, alpha=None):
     return np.clip(out, 0, 1), dict(gap=gap, alpha=alpha)
 
 
-def apply_pil(im, amount, L=None, alpha=None, fill=True, top=0.0):
+def apply_pil(im, amount, L=None, alpha=None, fill=True, top=0.0, center_fix=None, fill_fn=None):
     """PIL 에 적용. 반환 (이미지, 상태 'done'|'noface')"""
     import face
     rgb_im = im.convert('RGB')
-    if L is None:
+    if L is None and not center_fix:
         L = face.landmarks(rgb_im)
-    if L is None:
+    if L is None and not center_fix:
         return im, 'noface'
     rgb = np.asarray(rgb_im, np.float32) / 255.0
-    out, _ = liquify(rgb, L, amount, alpha=alpha, fill=fill, crown=top)
+    out, _ = liquify(rgb, L, amount, alpha=alpha, fill=fill, crown=top, center_fix=center_fix, fill_fn=fill_fn)
     res = Image.fromarray((out * 255 + 0.5).astype(np.uint8))
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
@@ -575,10 +575,10 @@ def _gate_from(alpha, kept, fh):
     return cv2.GaussianBlur(g, (0, 0), max(2.0, fh * 0.03))
 
 
-def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=None):
-    """캐릭터 층을 (px,py) 역매핑으로 옮기고, 캐릭터가 비켜서 드러난 자리만 LaMa 로 채워 합성.
+def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=None, fill_fn=None):
+    """캐릭터 층을 (px,py) 역매핑으로 옮기고, 캐릭터가 비켜서 드러난 자리만 LaMa 또는 fill_fn(NAI API 등)으로 채워 합성.
     원칙: ① 캐릭터 층의 알파는 정리한 '꽉 찬' 마스크 하나만 씀(옷·팔이 반투명해지지 않음)
-          ② 안 움직인 픽셀은 원본 그대로(배경 타일이 뭉개지지 않음)"""
+          ② 캐릭터가 새로 덮지 않고 빈자리도 아닌 순수 배경 픽셀은 100% 원본 그대로 유지(공간 왜곡 방지)"""
     h, w = rgb.shape[:2]
     m = clean_matte(alpha)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -593,7 +593,7 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
     old_c = cv2.dilate((m > 0.04).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
     gap = old_c & (wa < (0.97 if tiled else 0.5)) & moved_zone
     gap = cv2.morphologyEx(gap.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0   # 테두리 1px 잡티 무시
-    P, P_hole = _plate_for(rgb)
+    P, P_hole = (None, None) if fill_fn is not None else _plate_for(rgb)
     if P is not None:
         # 깨끗한 배경판 위에 올리기: 원래 캐릭터 자리(옅은 끝 포함)는 배경판, 그 밖은 원본 배경
         hs = cv2.GaussianBlur(P_hole.astype(np.float32), (0, 0), 1.5)[..., None]
@@ -603,16 +603,20 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
         r = max(4, int(fh * 0.04))
         ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
         hole = cv2.dilate(gap.astype(np.uint8), ker) > 0
-        if _CLEAN_PLATE:
-            # 움직인 근처의 캐릭터 자리를 통째로 지운 '빈 배경'을 만들고 그 위에 옮긴 캐릭터를 올림 → 머리카락이 번지지 않음
-            hole = hole | ((cv2.dilate(old_c.astype(np.uint8), ker) > 0) & moved_zone)
-        if _cheap_fill():
-            # 빠른 메우기: 순수 배경 색만 끌어와서 메움 (캐릭터 색이 섞이면 옛 머리 모양이 '유령'처럼 남음)
-            plate = _pushpull(rgb, hole, cv2.dilate((m > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
-        elif tiled and _FILL_WIN and getattr(_mode, 'v', None) is None:   # 조각내 선명하게 메우기는 실제 저장 때만
-            plate = inpaint_tiled(rgb, hole, win=_FILL_WIN)
+        if fill_fn is not None:
+            # 외부 인페인팅(NAI API 등): 순수 빈자리(약간 팽창)만 배경으로 메움
+            plate = fill_fn(rgb, hole)
         else:
-            plate = inpaint(rgb, hole)
+            if _CLEAN_PLATE:
+                # 움직인 근처의 캐릭터 자리를 통째로 지운 '빈 배경'을 만들고 그 위에 옮긴 캐릭터를 올림 → 머리카락이 번지지 않음
+                hole = hole | ((cv2.dilate(old_c.astype(np.uint8), ker) > 0) & moved_zone)
+            if _cheap_fill():
+                # 빠른 메우기: 순수 배경 색만 끌어와서 메움 (캐릭터 색이 섞이면 옛 머리 모양이 '유령'처럼 남음)
+                plate = _pushpull(rgb, hole, cv2.dilate((m > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+            elif tiled and _FILL_WIN and getattr(_mode, 'v', None) is None:   # 조각내 선명하게 메우기는 실제 저장 때만
+                plate = inpaint_tiled(rgb, hole, win=_FILL_WIN)
+            else:
+                plate = inpaint(rgb, hole)
         # 원래 순수 배경이던 곳은 원본 그대로
         keep_bg = cv2.GaussianBlur(cv2.dilate((m > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 1.5)[..., None]
         plate = rgb * (1 - keep_bg) + plate * keep_bg
@@ -625,8 +629,9 @@ def _composite(rgb, alpha, px, py, wm=None, fh=100.0, tiled=False, layer_alpha=N
     warped = cv2.remap(np.dstack([fg * lay[..., None], lay]), px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     wa = warped[..., 3]
     out = warped[..., :3] + plate * (1 - wa[..., None])
-    # 움직이지 않은 곳(과 메운 곳 밖)은 원본 픽셀 그대로
-    touched = (moved_zone | gap).astype(np.float32)
+    # 캐릭터가 새로 덮은 자리(wa)와 캐릭터가 비켜 드러난 빈자리(gap)만 합성 — 순수 배경은 100% 원본 그대로!
+    active_zone = ((wa > 0.01) & moved_zone) | gap
+    touched = cv2.dilate(active_zone.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32)
     touched = cv2.GaussianBlur(touched, (0, 0), 1.5)[..., None]
     if _reuse():
         # 미리보기: 오려내기를 다시 돌리지 않는 대신, 옮긴 캐릭터 모양으로 오린 영역도 같이 옮겨 둠 (다음 단계·배경 흐림이 씀)
@@ -667,21 +672,35 @@ def brush_apply(rgb, alpha, strokes, char_only=True):
     return _composite(rgb.astype(np.float32), alpha, mx, my, None, fh=0.2 * min(h, w))
 
 
-def widen(rgb, L, amount, alpha=None, sh_fix=None):
-    """어깨 넓히기. amount 0..0.3. 얼굴·머리는 그대로.
-    어깨 점(자세 인식 AI → 없으면 실루엣)을 찾아서, 어깨선 방향으로(몸이 기울면 기운 대로),
-    목에 이어진 그 캐릭터 몸만 넓혀요. 넓어지며 드러난 틈만 AI 로 메워요."""
-    if L is None or amount <= 0.001:
+def widen(rgb, L, amount, alpha=None, sh_fix=None, amount_l=None, amount_r=None, fill_fn=None):
+    """어깨 넓히기. amount 0..0.15 (amount_l, amount_r 로 왼쪽/오른쪽 개별 강도 지정 가능, 한쪽 0이면 그쪽 제외).
+    어깨 점(직접 핀 → 자세 인식 AI → 실루엣)을 찾아서, 어깨선 방향으로(몸이 기울면 기운 대로),
+    목에 이어진 그 캐릭터 몸만 넓혀요. 넓어지며 드러난 틈만 AI(LaMa/NAI)로 메워요."""
+    al_amt = min(max(0.0, float(amount if amount_l is None else amount_l)), MAX_WIDEN)
+    ar_amt = min(max(0.0, float(amount if amount_r is None else amount_r)), MAX_WIDEN)
+    amt_max = max(al_amt, ar_amt)
+    if (L is None and not sh_fix) or amt_max <= 0.001:
         return rgb, None
-    amount = min(float(amount), MAX_WIDEN)
     import shoulder
     h, w = rgb.shape[:2]
     if alpha is None:
         alpha = segment((rgb * 255 + 0.5).astype(np.uint8))
-    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
-    fh = float(np.linalg.norm(chin - top))
-    up = (top - chin) / (fh + 1e-6)
-    sh = shoulder.find(rgb, L, alpha)
+    if L is not None:
+        chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+        fh = float(np.linalg.norm(chin - top))
+        up = (top - chin) / (fh + 1e-6)
+        sh = shoulder.find(rgb, L, alpha)
+    else:
+        fl_t, fr_t = [np.array([float(q[0]) * w, float(q[1]) * w], np.float32) for q in sh_fix[:2]]
+        span_t = max(20.0, float(np.linalg.norm(fr_t - fl_t)))
+        d_t = (fr_t - fl_t) / span_t
+        up = np.array([d_t[1], -d_t[0]], np.float32)
+        if up[1] > 0:
+            up = -up
+        fh = max(30.0, span_t * 0.45)
+        chin = (fl_t + fr_t) * 0.5 + up * (0.55 * fh)
+        top = chin + up * fh
+        sh = None
     if sh_fix:
         # 사용자가 그림에서 직접 옮긴 어깨 점 (가로 길이로 나눈 비율 좌표)
         fl, fr = [(float(q[0]) * w, float(q[1]) * w) for q in sh_fix[:2]]
@@ -689,7 +708,7 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
     warn = None
     if sh is not None and 'bad' in sh:
         # 어깨를 확실히 못 찾았으면 기계적으로 넓히지 않아요 (엉뚱한 곳·땋은 머리가 휘는 원인)
-        warn = sh['bad'] + ' → 이 장은 어깨를 안 넓혔어요. 바뀐 곳에서 주황 점을 어깨에 옮기면 적용돼요'
+        warn = sh['bad'] + ' → 이 장은 어깨를 안 넓혔어요. 어깨 핀 지정에서 점을 옮기면 적용돼요'
         return rgb, dict(alpha=alpha, shoulders=dict(sh.get('cand') or {}, unsure=True) if sh.get('cand') else None, warn=warn)
     if sh is None:
         return rgb, dict(alpha=alpha, shoulders=None, warn='어깨를 못 찾아서 안 넓혔어요')
@@ -726,7 +745,7 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
         # 어깨를 '부풀리는' 게 아니라 어깨 끝부터 바깥을 통째로 옆으로 옮겨요(팔·옆구리는 모양 그대로 평행 이동).
         # 목 옆~어깨 끝 사이(승모근 선)만 가로로 늘어나서 어깨선이 길어지고, 팔 위쪽이 불룩해지지 않아요.
         half = float(np.linalg.norm(pr - pl)) / 2
-        A = amount * half                                  # 양쪽 어깨 끝이 각각 바깥으로 움직이는 거리
+        A = amt_max * half                                  # 양쪽 어깨 끝이 각각 바깥으로 움직이는 기준 거리
         # 몸 띠: 두 어깨 점보다 조금 바깥까지(어깨선과 수직인 방향으로 위아래 끝까지). 이 밖의 문틀·벽·소품은 안 밀어요
         outv = 0.38 * half
         pl_o, pr_o = pl - d * outv, pr + d * outv
@@ -736,16 +755,17 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
         cv2.fillConvexPoly(band, np.round(quad).astype(np.int32), 1)
         band = cv2.GaussianBlur(band.astype(np.float32), (0, 0), max(3.0, half * 0.06))
         alpha_full = alpha                                  # 합성은 깎지 않은 알파로 (깎으면 그 자리 옷·팔에 구멍이 남)
-        kept = person_only(alpha, L, fh, thin=True, hands=sh.get('hands') or [])
+        kept = person_only(alpha, L, fh, thin=True, hands=sh.get('hands') or []) if L is not None else alpha
         gate = _gate_from(alpha, kept, fh)                  # 문틀·막대처럼 사람 아닌 곳은 '안 움직이게'만
         alpha = kept * np.clip(band * 1.3, 0, 1)            # (어깨 윗선 찾기용)
         mine = mine * np.clip(band * 1.3, 0, 1)
         body_w = cv2.GaussianBlur(np.clip(cv2.dilate(mine, np.ones((15, 15), np.uint8)), 0, 1).astype(np.float32), (0, 0), max(3.0, half * 0.08))
         if gate is not None:
             body_w = body_w * gate
-        hold = hair_hold(rgb, alpha_full, L)
-        if hold is not None:
-            body_w = body_w * (1 - hold)      # 머리카락(땋은 머리 등)은 어깨 넓히기에서 안 움직여요
+        if L is not None:
+            hold = hair_hold(rgb, alpha_full, L)
+            if hold is not None:
+                body_w = body_w * (1 - hold)      # 머리카락(땋은 머리 등)은 어깨 넓히기에서 안 움직여요
         hands = [np.array(q, np.float32) for q in (sh.get('hands') or [])]
 
         # 부풀리기(포토샵 유동화 '부풀리기' 붓): 어깨 관절이 아니라 '보이는 어깨 둥근 부분' 위에 붓을 대요.
@@ -768,28 +788,30 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
             ab = b_ - a_
             t_ = float(np.clip((pnt - a_) @ ab / (ab @ ab + 1e-6), 0, 1))
             return float(np.linalg.norm(pnt - (a_ + t_ * ab)))
-        for q, sgn in ((pl, -1.0), (pr, 1.0)):
-            cq, top_d = cap_of(q)
-            # 아래팔이 어깨 앞을 지나가면(팔을 들어 안경을 만지거나 문을 잡는 등) 그쪽은 부풀리지 않음 — 팔이 붓기만 함
-            if any(seg_dist(cq, e_, w_) < 0.8 * R for e_, w_ in arms):
+        for q, sgn, amt_s in ((pl, -1.0, al_amt), (pr, 1.0, ar_amt)):
+            if amt_s <= 0.001:
+                continue
+            cq, top_d = (q, 0.0) if sh_fix else cap_of(q)
+            # 아래팔이 어깨 앞을 지나가면(팔을 들어 안경을 만지거나 문을 잡는 등) 그쪽은 부풀리지 않음 — 단 직접 핀을 지정했을 때는 적용
+            if (not sh_fix) and any(seg_dist(cq, e_, w_) < 0.8 * R for e_, w_ in arms):
                 skipped.append('왼쪽' if sgn < 0 else '오른쪽')
                 continue
-            caps.append((cq, sgn))
+            s_b_i = float(min(1.1, amt_s * half / (0.286 * R) * 0.6))
+            a_out_i = amt_s * half * 0.45
+            caps.append((cq, sgn, s_b_i, a_out_i))
         if skipped:
             warn = (warn + ' · ' if warn else '') + f"그림 {'·'.join(skipped)} 어깨는 팔이 가리고 있어서 안 넓힘"
         if not caps:
             return rgb, dict(alpha=alpha, shoulders=sh, warn=warn)
-        s_b = float(min(1.1, amount * half / (0.286 * R) * 0.6))     # 부풀리는 세기 (접힘 없게 상한)
-        A_out = amount * half * 0.45                                    # 살짝 바깥으로도
 
         def disp(X, Y):
             Dx = np.zeros_like(X); Dy = np.zeros_like(Y)
-            for cq, sgn in caps:
+            for cq, sgn, s_b_i, a_out_i in caps:
                 ox, oy = X - cq[0], Y - cq[1]
                 r2 = (ox * ox + oy * oy) / (R * R)
                 k_ = np.clip(1 - r2, 0, 1) ** 2
-                Dx += s_b * ox * k_ + sgn * A_out * k_ * d[0]
-                Dy += s_b * oy * k_ + sgn * A_out * k_ * d[1]
+                Dx += s_b_i * ox * k_ + sgn * a_out_i * k_ * d[0]
+                Dy += s_b_i * oy * k_ + sgn * a_out_i * k_ * d[1]
             bw = cv2.remap(body_w, X.astype(np.float32), Y.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             for hq in hands:      # 어깨 근처에 손이 있으면(문틀을 잡은 손 등) 손은 그대로
                 rr_ = max(0.28 * half, hq[2] if len(hq) > 2 else 0)
@@ -804,7 +826,7 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
             sx_, sy_ = xx - Dx, yy - Dy
         px, py = sx_.astype(np.float32), sy_.astype(np.float32)
         wmv = np.clip(np.hypot(xx - px, yy - py) / max(1.0, A * 0.05), 0, 1).astype(np.float32)
-        out = _composite(rgb, alpha_full, px, py, wmv, fh)
+        out = _composite(rgb, alpha_full, px, py, wmv, fh, fill_fn=fill_fn)
         return out, dict(alpha=alpha, shoulders=sh, warn=warn)
     # (어깨 점을 못 믿을 때) 어깨선 방향 좌표만 늘림 (몸 가운데 기준)
     p = (xx - c[0]) * d[0] + (yy - c[1]) * d[1]
@@ -813,22 +835,23 @@ def widen(rgb, L, amount, alpha=None, sh_fix=None):
     for _ in range(4):
         sx = q_x + ps * d[0]; sy = q_y + ps * d[1]
         wp = cv2.remap(wm, sx.astype(np.float32), sy.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        ps = p / (1 + amount * wp)
+        ps = p / (1 + amt_max * wp)
     px = (q_x + ps * d[0]).astype(np.float32)
     py = (q_y + ps * d[1]).astype(np.float32)
-    out = _composite(rgb, alpha, px, py, wm, fh)
+    out = _composite(rgb, alpha, px, py, wm, fh, fill_fn=fill_fn)
     return out, dict(alpha=alpha, shoulders=sh, warn=warn)
 
 
-def widen_pil(im, amount, L=None, alpha=None, sh_fix=None):
+def widen_pil(im, amount, L=None, alpha=None, sh_fix=None, amount_l=None, amount_r=None, fill_fn=None):
     import face
     from PIL import Image as _I
     rgb_im = im.convert('RGB')
-    if L is None:
+    if L is None and not sh_fix:
         L = face.landmarks(rgb_im)
-    if L is None:
+    if L is None and not sh_fix:
         return im, 'noface'
-    out, info = widen(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha, sh_fix=sh_fix)
+    out, info = widen(np.asarray(rgb_im, np.float32) / 255.0, L, amount, alpha=alpha, sh_fix=sh_fix,
+                      amount_l=amount_l, amount_r=amount_r, fill_fn=fill_fn)
     res = _I.fromarray((out * 255 + 0.5).astype(np.uint8))
     if im.mode == 'RGBA':
         res.putalpha(im.getchannel('A'))
@@ -846,21 +869,26 @@ ANCHOR_V = 0.3
 MAX_HEAD, MAX_NECK, MAX_WIDEN = 0.15, 0.25, 0.15   # 슬라이더 안전 범위 (예전 프리셋 값도 여기서 잘림)
 
 
-def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
-    """1.3.1 방식 그대로 (사용자가 만족했던 버전): 얼굴 가운데 중심 오므리기 + 정수리 누르기(위가 잘린 컷도 적용).
-    셀카 앱 '얼굴 작게'처럼 머리(머리카락 포함)를 가운데로 부드럽게 오므려요.
-    잘라내고 붙이는 게 아니라 픽셀을 밀어 넣는 방식이라 이음새·빈자리 메우기가 없어요.
-    머리 범위는 애니 분할 AI(머리카락까지)로 찾고, 없으면 얼굴 랜드마크로 어림해요.
-    rgb float32 0..1, amount 0..0.3. 반환 (결과, 정보 dict)"""
-    if L is None or amount <= 0.001:
+def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0, center_fix=None, fill_fn=None):
+    """얼굴 중심(또는 직접 지정한 머리 핀 center_fix) 기준 오므리기 + 정수리 누르기.
+    center_fix: [nx, ny] (이미지 가로 너비 기준 비율 좌표). 지정하면 얼굴 인식 실패 컷이나 치우친 머리도 원하는 중심으로 축소.
+    fill_fn: 빈 배경을 채울 외부 함수(NAI API 등). None이면 로컬 LaMa."""
+    if (L is None and not center_fix) or amount <= 0.001:
         return rgb, None
     amount = min(float(amount), MAX_HEAD)   # 이 이상은 어떤 그림에서도 비율이 무너져요
     h, w = rgb.shape[:2]
-    chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
-    fh = float(np.linalg.norm(top - chin))
-    if fh < 8:
-        return rgb, None
-    up = (top - chin) / fh
+    if L is not None:
+        chin, top = L[152].astype(np.float32), L[10].astype(np.float32)
+        fh = float(np.linalg.norm(top - chin))
+        if fh < 8:
+            return rgb, None
+        up = (top - chin) / fh
+    else:
+        fc_tmp = np.array([float(center_fix[0]) * w, float(center_fix[1]) * w], np.float32)
+        fh = max(32.0, 0.22 * min(h, w))
+        up = np.array([0.0, -1.0], np.float32)
+        chin = fc_tmp - up * (0.5 * fh)
+        top = chin + up * fh
     rt = np.array([-up[1], up[0]], np.float32)
     # 머리(머리카락 포함) 범위
     box = None
@@ -868,21 +896,25 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     try:
         if alpha is None:
             alpha = segment((rgb * 255 + 0.5).astype(np.uint8))
-        wm, _, _ = weight_map((h, w), L, rgb, alpha)
-        head_wm = wm
-        ys, xs = np.nonzero(wm > 0.5)
-        if len(xs) > 200:
-            du = (xs - chin[0]) * rt[0] + (ys - chin[1]) * rt[1]
-            dv = (xs - chin[0]) * up[0] + (ys - chin[1]) * up[1]
-            u0, u1 = np.percentile(du, [1, 99]); v1 = np.percentile(dv, 99)
-            box = (float(u0), float(u1), 0.0, float(v1))
+        if L is not None:
+            wm, _, _ = weight_map((h, w), L, rgb, alpha)
+            head_wm = wm
+            ys, xs = np.nonzero(wm > 0.5)
+            if len(xs) > 200:
+                du = (xs - chin[0]) * rt[0] + (ys - chin[1]) * rt[1]
+                dv = (xs - chin[0]) * up[0] + (ys - chin[1]) * up[1]
+                u0, u1 = np.percentile(du, [1, 99]); v1 = np.percentile(dv, 99)
+                box = (float(u0), float(u1), 0.0, float(v1))
     except Exception:
         box = None
     if box is None:     # 랜드마크로 어림: 머리카락까지 얼굴보다 조금 크게
-        oval = L[[10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
-                  148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]]
-        du = (oval[:, 0] - chin[0]) * rt[0] + (oval[:, 1] - chin[1]) * rt[1]
-        box = (float(du.min()) - 0.2 * fh, float(du.max()) + 0.2 * fh, 0.0, 1.35 * fh)
+        if L is not None:
+            oval = L[[10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+                      148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]]
+            du = (oval[:, 0] - chin[0]) * rt[0] + (oval[:, 1] - chin[1]) * rt[1]
+            box = (float(du.min()) - 0.2 * fh, float(du.max()) + 0.2 * fh, 0.0, 1.35 * fh)
+        else:
+            box = (-0.8 * fh, 0.8 * fh, 0.0, 1.35 * fh)
     u0, u1, v0, v1 = box
     # 너무 엉뚱한 범위면 얼굴 크기 기준으로 제한
     u0 = max(u0, -1.3 * fh); u1 = min(u1, 1.3 * fh); v1 = float(np.clip(v1, 1.0 * fh, 1.8 * fh))
@@ -898,14 +930,20 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
                     t = (lim - base[comp]) / d
                     if t > 0: ts.append(t)
         return min(ts) if ts else 1e9
-    # 오므리는 중심 = 얼굴 가운데(코 근처). 얼굴이 제자리에서 작아지고, 머리카락은 그만큼 얼굴 쪽으로 따라와요.
-    fc = L[FACE_OVAL_IDX].astype(np.float32).mean(0)
-    cu = float((fc - chin) @ rt); cv = float((fc - chin) @ up)
-    cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh))
+    # 오므리는 중심 = 직접 지정한 핀(center_fix) 또는 얼굴 가운데(코 근처)
+    if center_fix:
+        fc = np.array([float(center_fix[0]) * w, float(center_fix[1]) * w], np.float32)
+        cu = float((fc - chin) @ rt); cv = float((fc - chin) @ up)
+        cv = float(np.clip(cv, 0.1 * fh, 1.4 * fh))
+    else:
+        fc = L[FACE_OVAL_IDX].astype(np.float32).mean(0)
+        cu = float((fc - chin) @ rt); cv = float((fc - chin) @ up)
+        cv = float(np.clip(cv, 0.35 * fh, 0.65 * fh))
+    fc_px = chin + cu * rt + cv * up
     # 머리(머리카락 포함) 끝까지의 거리 → 타원 크기. 턱까지는 꼭 들어가게.
-    a = float(np.clip(max(cu - u0, u1 - cu), 0.55 * fh, 1.3 * fh))
-    b_up = float(np.clip(v1 - cv, 0.6 * fh, 1.3 * fh))
-    b_dn = cv / (k * 0.95)
+    a = float(np.clip(max(abs(cu - u0), abs(u1 - cu), 0.55 * fh), 0.55 * fh, 1.45 * fh))
+    b_up = float(np.clip(max(v1 - cv, 0.6 * fh), 0.6 * fh, 1.45 * fh))
+    b_dn = max(0.35 * fh, cv / (k * 0.95))
     # 턱 아래 남은 공간이 좁으면(얼굴이 화면을 꽉 채운 컷) 목·가슴이 꼬이지 않게 줄이는 양을 자동으로 낮춰요
     room = edge_dist(-up, chin + cu * rt)
     w_down = float(min(0.55 * fh, 0.8 * room))
@@ -913,8 +951,8 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     if amount > lim:
         k = 1.0 - max(0.0, lim)
         if k > 0.995:
-            return rgb, dict(skipped='화면이 꽉 차서 줄일 공간이 없음')
-        b_dn = cv / (k * 0.95)
+            return rgb, dict(skipped='화면이 꽉 차서 줄일 공간이 없음', center_px=(float(fc_px[0]), float(fc_px[1])))
+        b_dn = max(0.35 * fh, cv / (k * 0.95))
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     du = (xx - chin[0]) * rt[0] + (yy - chin[1]) * rt[1] - cu
     dv = (xx - chin[0]) * up[0] + (yy - chin[1]) * up[1] - cv
@@ -925,7 +963,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
     along_v = np.abs(dv) * a > np.abs(du) * bv
     width = np.where(along_v, np.where(dv >= 0, 0.55 * fh, w_down) / bv, 0.55 * fh / a)
     t = np.clip((rho - r1) / width, 0, 1)
-    if head_wm is not None and alpha is not None:
+    if head_wm is not None and alpha is not None and not center_fix:
         # (1.8.4 추가) 타원 밖으로 삐져나온 머리카락도 얼굴과 같은 배율로: 줄어든 머리 모양 둘레부터 원래대로
         H = ((head_wm > 0.5) & (alpha > 0.3) & (dv + cv > -0.05 * fh)).astype(np.uint8)
         rc = max(3, int(round(0.04 * fh)))
@@ -970,11 +1008,7 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
                                 ('left', (slice(None), slice(0, 2)), xx), ('right', (slice(None), slice(w - 2, w)), w - 1 - xx)):
             if ((alpha[sl] > 0.5) & inf[sl]).sum() > 0.02 * fh:
                 if side == 'top':
-                    # 위가 잘린 그림: 위 끝은 세로로만 붙잡아요 (잘린 머리 끝이 내려와 비스듬한 일자로 각져 보이지 않게).
-                    # 가로는 머리와 같이 좁아져서 위로 갈수록 넓어지는 '콘헤드'가 안 생겨요. 원본의 둥근 실루엣이 그대로 줄어든 모양.
-                    # 붙잡는 구간은 밀린 거리보다 넉넉히 (좁으면 머리가 접혀 겹쳐 보임)
                     dmax = float(np.percentile(np.maximum(yy - py, 0)[: max(2, h // 2)], 99.5))
-                    # 늘어나는 양(dmax)을 이마선 위 머리카락 전체에 고르게 나눠요. 좁은 띠에 몰면 그 띠만 2배 가까이 늘어나 위 끝에서 꺾여요.
                     mgt = max(mg, 2.2 * dmax, 0.9 * float(top[1]))
                     fs = np.clip(dist_ / mgt, 0, 1)
                     ffy = np.minimum(ffy, fs * fs * (3 - 2 * fs))
@@ -983,20 +1017,22 @@ def liquify(rgb, L, amount, alpha=None, fill=True, crown=0.0):
                 ff = np.minimum(ff, fs * fs * (3 - 2 * fs))
         px = xx + (px - xx) * ff
         py = yy + (py - yy) * ff * ffy
-        # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa)로 메움
+        # 캐릭터만 오므리고 배경은 그대로. 머리 둘레에 드러난 좁은 띠만 AI(LaMa/NAI)로 메움
         wm = (1 - t).astype(np.float32)
         # 인물에 붙은 문틀·소품은 '안 움직이게'
-        gate = _gate_from(alpha, person_only(alpha, L, fh), fh)
-        if gate is not None:
-            px = xx + (px - xx) * gate
-            py = yy + (py - yy) * gate
-        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh, tiled=True, layer_alpha=lay_a)
-        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), amount=round(1 - k, 3), fill=True)
+        if L is not None:
+            gate = _gate_from(alpha, person_only(alpha, L, fh), fh)
+            if gate is not None:
+                px = xx + (px - xx) * gate
+                py = yy + (py - yy) * gate
+        out = _composite(rgb.astype(np.float32), alpha, px.astype(np.float32), py.astype(np.float32), wm, fh,
+                         tiled=(fill_fn is None), layer_alpha=lay_a, fill_fn=fill_fn)
+        return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), center_px=(float(fc_px[0]), float(fc_px[1])), amount=round(1 - k, 3), fill=True)
     px = xx + (px - xx) * f
     py = yy + (py - yy) * f
     out = cv2.remap(rgb.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
                     cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-    return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), a=float(a), b=float(b_up), amount=round(1 - k, 3))
+    return np.clip(out, 0, 1), dict(center=(float(cu), float(cv)), center_px=(float(fc_px[0]), float(fc_px[1])), a=float(a), b=float(b_up), amount=round(1 - k, 3))
 
 
 def _straight_edges(a_top, i, j, w):

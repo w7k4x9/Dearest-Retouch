@@ -463,8 +463,13 @@ class Engine:
         h_amt = float(opts.get('head_amt', 0.08))
         h_fill = opts.get('head_fill', True) is not False
         h_top = float(opts.get('head_top', 0.15))
-        do_widen_g = bool(opts.get('widen')) and float(opts.get('widen_amt', 0)) > 0 and head_available()
         w_amt = float(opts.get('widen_amt', 0.08))
+        w_split = bool(opts.get('widen_split', False))
+        w_l_g = float(opts.get('widen_l', w_amt) or 0) if w_split else w_amt
+        w_r_g = float(opts.get('widen_r', w_amt) or 0) if w_split else w_amt
+        do_widen_g = bool(opts.get('widen')) and max(w_l_g, w_r_g) > 0 and head_available()
+        bg_fill_mode = str(opts.get('bg_fill_mode') or 'lama')
+        nai_model_bg = str(opts.get('nai_model') or 'nai-diffusion-4-5-full')
         do_bg = bool(opts.get('bg')) and head_available() and (float(opts.get('bg_blur', 0)) > 0 or float(opts.get('bg_desat', 0)) > 0)
         bg_blur, bg_desat = float(opts.get('bg_blur', 0.5)), float(opts.get('bg_desat', 0.25))
         colors = {k: v for k, v in (opts.get('colors') or {}).items() if v and (v.get('hair', {}).get('on') or v.get('eyes', {}).get('on')
@@ -562,11 +567,13 @@ class Engine:
             import touch as _tc
             eo = _tc.eff_fx(opts, pi)
             hA, hT, wA, nkA = float(eo.get('head_amt', h_amt)), float(eo.get('head_top', h_top)), float(eo.get('widen_amt', w_amt)), float(eo.get('neck_amt', nk_amt))
+            wL = float(eo.get('widen_l', wA) or 0) if w_split else wA
+            wR = float(eo.get('widen_r', wA) or 0) if w_split else wA
             fsvA = [float(eo.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
             if eo is not opts:
                 d_head = bool(eo.get('head')) and hA > 0 and head_available()
                 d_neck = bool(eo.get('neck')) and nkA > 0 and head_available()
-                d_widen = bool(eo.get('widen')) and wA > 0 and head_available()
+                d_widen = bool(eo.get('widen')) and max(wL, wR) > 0 and head_available()
                 d_face = bool(eo.get('faceshape')) and any(abs(x_) > 0.001 for x_ in fsvA)
             else:
                 d_head, d_neck, d_widen, d_face = do_head_g, do_neck_g, do_widen_g, do_face_g
@@ -612,10 +619,12 @@ class Engine:
                         im = res
                         with lock: stats['recolored'] += 1
             # 깨끗한 배경판: 캐릭터를 통째로 지운 배경을 그림마다 한 번 만들어, 모든 변형이 그 위에 캐릭터만 옮겨 올림
+            # (NAI API 빈 배경 메우기 모드일 때는 각 변형의 빈자리만 NAI infill 로 채우므로 LaMa 배경판은 생략)
             _plate_on = False
+            use_nai_bg = (bg_fill_mode == 'nai')
             try:
                 import touch as _tc
-                if isinstance(L, np.ndarray) and head_available() and (do_head or do_widen or do_neck or _tc.has_ops(pi)):
+                if (not use_nai_bg) and isinstance(L, np.ndarray) and head_available() and (do_head or do_widen or do_neck or _tc.has_ops(pi)):
                     import head as _hd
                     rgbp = np.asarray(im0.convert('RGB'), np.float32) / 255.0
                     alp = al if al is not None else _hd.segment((rgbp * 255 + 0.5).astype(np.uint8))
@@ -642,15 +651,26 @@ class Engine:
                 al = None
             if do_head:
                 import head
-                im, stt = head.apply_pil(im, hA, L, al, fill=h_fill, top=hT) if L is not None else (im, 'noface')
+                hc_fix = pi.get('head_c')
+                fill_fn_h = None
+                if use_nai_bg and (L is not None or hc_fix):
+                    import nai as _nai_bg
+                    _al_h = al if al is not None else head.segment(np.asarray(im.convert('RGB')))
+                    fill_fn_h = lambda rf, hb: _nai_bg.inpaint_background(rf, hb, alpha=_al_h, image_path=src, model_id=nai_model_bg)
+                im, stt = head.apply_pil(im, hA, L, al, fill=h_fill, top=hT, center_fix=hc_fix, fill_fn=fill_fn_h) if (L is not None or hc_fix) else (im, 'noface')
                 al = None   # 머리 모양이 바뀌었으니 다시 오려야 함
                 with lock:
                     if stt == 'done': stats['head_done'] += 1
                     elif not do_nose:
                         stats['nose_noface'] += 1; stats['noface_files'].append(os.path.join(os.path.basename(os.path.dirname(src)), os.path.basename(src)))
-            if do_widen and L is not None:
+            if do_widen and (L is not None or pi.get('sh')):
                 import head
-                im, stt = head.widen_pil(im, wA, L, al, sh_fix=pi.get('sh'))
+                fill_fn_w = None
+                if use_nai_bg:
+                    import nai as _nai_bg
+                    _al_w = al if al is not None else head.segment(np.asarray(im.convert('RGB')))
+                    fill_fn_w = lambda rf, hb: _nai_bg.inpaint_background(rf, hb, alpha=_al_w, image_path=src, model_id=nai_model_bg)
+                im, stt = head.widen_pil(im, wA, L, al, sh_fix=pi.get('sh'), amount_l=wL, amount_r=wR, fill_fn=fill_fn_w)
                 al = None
                 if stt == 'done' or stt.startswith('warn:'):
                     with lock: stats['widen_done'] += 1

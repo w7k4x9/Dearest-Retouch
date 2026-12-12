@@ -32,7 +32,8 @@ PREV_W = 1600
 FOLDER_FX_KEYS = (
     'erase', 'nose', 'nose_amt', 'nose_sens',
     'head', 'head_amt', 'head_top', 'head_fill',
-    'widen', 'widen_amt', 'bg', 'bg_blur', 'bg_desat',
+    'widen', 'widen_amt', 'widen_split', 'widen_l', 'widen_r', 'bg_fill_mode',
+    'bg', 'bg_blur', 'bg_desat',
     'faceshape', 'face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid',
     'neck', 'neck_amt',
 )
@@ -91,6 +92,7 @@ class Api:
         self._culling = False
         self._nai_busy = False
         self._nai_cands = OrderedDict()  # cand_id -> {path, image, seed, mode, model, crop_box}
+        self._liq_cands = OrderedDict()  # cand_id -> {path, arr}
         self._cull_move_log = []         # [[orig_path, moved_path], ...]
         self._lock = threading.Lock()
         self._prev_lock = threading.Lock()
@@ -245,7 +247,7 @@ class Api:
             data['d'] = {k: float(v) for k, v in (data.get('d') or {}).items() if abs(float(v or 0)) > 1e-6}
             if not data['d']:
                 data.pop('d')
-        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh', 'eyes', 'hair_pts', 'd')):
+        if data and any(data.get(k) for k in ('pins', 'push', 'erase', 'fix', 'off', 'widen_off', 'sh', 'head_c', 'eyes', 'hair_pts', 'd')):
             d[path] = data
         else:
             d.pop(path, None)
@@ -800,16 +802,69 @@ class Api:
             _log_error('NAI 적용 저장', e)
             return dict(ok=False, why=str(e))
 
-    # ---------------------------------------------------------- ②-b 포토샵 픽셀 유동화 (Liquify)
-    def liquify_apply(self, path, ops):
-        """포토샵 픽셀 유동화 연산을 원본 해상도에 저장 (이전\\픽셀유동화 백업 + 메타데이터 유지)."""
+    # ---------------------------------------------------------- ②-b 포토샵 픽셀 유동화 (Liquify + 광택지우개 + 배경보호 + NAI 배경메우기)
+    def liquify_preview(self, path, ops, opts=None):
+        """배경 보호(캐릭터만 변형) + 로컬 LaMa 또는 NAI API 빈 배경 메우기 실제 결과를 미리보기 생성."""
         import touch
+        opts = opts or {}
         if not path or not os.path.isfile(path):
             return dict(ok=False, why='대상 이미지를 찾을 수 없어요')
         if not ops:
             return dict(ok=False, why='변경된 내용이 없어요')
+        char_only = bool(opts.get('char_only', True))
+        fill_mode = str(opts.get('fill_mode') or 'lama')
+        nai_model = str(opts.get('nai_model') or 'nai-diffusion-4-5-full')
         try:
-            bk = touch.liquify_save_file(path, ops)
+            with Image.open(path) as raw_im:
+                im = ImageOps.exif_transpose(raw_im)
+                has_alpha = im.mode == 'RGBA'
+                arr = np.asarray(im.convert('RGBA' if has_alpha else 'RGB'))
+            out_arr = touch.liquify_apply_rgb(
+                arr,
+                ops,
+                char_only=char_only,
+                fill_mode=fill_mode,
+                image_path=path,
+                nai_model=nai_model,
+            )
+            cid = f'liq_{int(time.time() * 1000)}'
+            self._liq_cands[cid] = dict(path=path, arr=out_arr)
+            while len(self._liq_cands) > 4:
+                self._liq_cands.popitem(last=False)
+            prev_im = Image.fromarray(out_arr[:, :, :3] if out_arr.shape[2] == 4 else out_arr)
+            if prev_im.size[0] > 1600:
+                prev_im = prev_im.resize((1600, max(1, round(prev_im.size[1] * 1600 / prev_im.size[0]))), Image.LANCZOS)
+            url = self._srv.put_pil('liq', prev_im, fmt='JPEG', quality=91)
+            return dict(ok=True, cand_id=cid, url=url, fill_mode=fill_mode, char_only=char_only)
+        except Exception as e:
+            _log_error('픽셀 유동화 배경보호 미리보기', e)
+            return dict(ok=False, why=str(e))
+
+    def liquify_apply(self, path, ops, opts=None):
+        """포토샵 픽셀 유동화(+광택지우개+배경보호) 연산을 원본 해상도에 저장 (이전\\픽셀유동화 백업 + 메타데이터 유지)."""
+        import touch
+        opts = opts or {}
+        if not path or not os.path.isfile(path):
+            return dict(ok=False, why='대상 이미지를 찾을 수 없어요')
+        cand_id = opts.get('cand_id')
+        cand = self._liq_cands.get(cand_id) if cand_id else None
+        pre_arr = cand['arr'] if (cand and cand.get('path') == path) else None
+        if not ops and pre_arr is None:
+            return dict(ok=False, why='변경된 내용이 없어요')
+        char_only = bool(opts.get('char_only', False))
+        fill_mode = str(opts.get('fill_mode') or 'lama')
+        nai_model = str(opts.get('nai_model') or 'nai-diffusion-4-5-full')
+        try:
+            bk = touch.liquify_save_file(
+                path,
+                ops,
+                char_only=char_only,
+                fill_mode=fill_mode,
+                nai_model=nai_model,
+                precomputed_arr=pre_arr,
+            )
+            if cand_id:
+                self._liq_cands.pop(cand_id, None)
             with self._prev_lock:
                 self._prev.pop(path, None)
                 self._crop_cache.pop(path, None)
@@ -872,10 +927,10 @@ class Api:
                             c['alpha'] = _hmod.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
                         c['erased'] = _hmod.remove_person(c['rgb'], c['alpha'])
                     er = c['erased']
-                    hit = (c['rgb'] if er is None else er, None, None, None, None, 'erase_full' if er is None else 'erased', None, None, None)
+                    hit = (c['rgb'] if er is None else er, None, None, None, None, 'erase_full' if er is None else 'erased', None, None, None, None)
                     c['geo'][gkey] = hit
                 if hit is not None:
-                    rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn, eyes_auto = hit
+                    rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn, eyes_auto, head_center = hit
                 else:
                     if fast or geo_on:
                         if 'L' not in c:
@@ -974,7 +1029,9 @@ class Api:
                             else:
                                 rgb, mask, n = nose.remove_shine(rgb, c['L'], float(fx.get('nose_amt', 1)), float(fx.get('nose_sens', 1)))
                                 nose_info = f'fixed:{n}' if mask is not None else 'none'
-                        head_info, shoulders, widen_warn = None, None, None
+                        head_info, shoulders, widen_warn, head_center = None, None, None, None
+                        use_nai_bg = bool(fx.get('use_nai_bg')) and (not fast)
+                        nai_model_bg = str(fx.get('nai_model') or 'nai-diffusion-4-5-full')
                         fsv = [float(fx.get(k, 0) or 0) for k in ('face_w', 'face_jaw', 'face_gap', 'face_eye', 'face_mid')]
                         if fx.get('faceshape') and any(abs(x_) > 0.001 for x_ in fsv):
                             import face, faceshape
@@ -992,20 +1049,59 @@ class Api:
                             import head, face
                             if 'L' not in c:
                                 c['L'] = face.landmarks(c['im'])
-                            if c['L'] is None:
+                            hc_fix = per.get('head_c')
+                            if c['L'] is None and not hc_fix:
                                 head_info = 'noface'
                             else:
                                 if 'alpha' not in c:
                                     c['alpha'] = head.segment((c['rgb'] * 255 + 0.5).astype(np.uint8))
-                                rgb, _ = head.liquify(rgb, c['L'], float(fx['head_amt']), alpha=c['alpha'], fill=fx.get('head_fill', True) is not False, crown=float(fx.get('head_top', 0.15)))
+                                fill_fn_h = None
+                                if use_nai_bg:
+                                    import nai as _nai_bg
+                                    _al_h = c['alpha']
+                                    fill_fn_h = lambda rf, hb: _nai_bg.inpaint_background(rf, hb, alpha=_al_h, image_path=path, model_id=nai_model_bg)
+                                rgb, hinfo = head.liquify(
+                                    rgb,
+                                    c['L'],
+                                    float(fx['head_amt']),
+                                    alpha=c['alpha'],
+                                    fill=fx.get('head_fill', True) is not False,
+                                    crown=float(fx.get('head_top', 0.05)),
+                                    center_fix=hc_fix,
+                                    fill_fn=fill_fn_h,
+                                )
+                                head_center = (hinfo or {}).get('center_px')
                                 head_info = 'done'
-                        if fx.get('widen') and float(fx.get('widen_amt', 0)) > 0 and core.head_available():
+                        elif isinstance(c.get('L'), np.ndarray):
+                            import head
+                            fc0 = c['L'][head.FACE_OVAL_IDX].astype(np.float32).mean(0)
+                            head_center = (float(fc0[0]), float(fc0[1]))
+                        w_split = bool(fx.get('widen_split'))
+                        w_base = float(fx.get('widen_amt', 0) or 0)
+                        w_l = float(fx.get('widen_l', w_base) or 0) if w_split else w_base
+                        w_r = float(fx.get('widen_r', w_base) or 0) if w_split else w_base
+                        if fx.get('widen') and max(w_l, w_r) > 0 and core.head_available():
                             import head, face
                             if 'L' not in c:
                                 c['L'] = face.landmarks(c['im'])
-                            if c['L'] is not None:
+                            sh_fix = per.get('sh')
+                            if c['L'] is not None or sh_fix:
                                 al = c.get('alpha') if head_info != 'done' else None
-                                rgb, winfo = head.widen(rgb, c['L'], float(fx['widen_amt']), alpha=al, sh_fix=per.get('sh'))
+                                fill_fn_w = None
+                                if use_nai_bg:
+                                    import nai as _nai_bg
+                                    _al_w = al if al is not None else head.segment((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+                                    fill_fn_w = lambda rf, hb: _nai_bg.inpaint_background(rf, hb, alpha=_al_w, image_path=path, model_id=nai_model_bg)
+                                rgb, winfo = head.widen(
+                                    rgb,
+                                    c['L'],
+                                    w_base,
+                                    alpha=al,
+                                    sh_fix=sh_fix,
+                                    amount_l=w_l,
+                                    amount_r=w_r,
+                                    fill_fn=fill_fn_w,
+                                )
                                 shoulders = (winfo or {}).get('shoulders')
                                 widen_warn = (winfo or {}).get('warn')
                         import touch
@@ -1027,7 +1123,7 @@ class Api:
                         return dict(stale=True)
                     while len(c['geo']) >= 6:
                         c['geo'].popitem(last=False)
-                    c['geo'][gkey] = (rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn, eyes_auto)
+                    c['geo'][gkey] = (rgb, mask, color_mask, who, nose_info, head_info, shoulders, widen_warn, eyes_auto, head_center)
 
                 p = core.clean_params(params)
                 out = rgb if core.is_identity(p) else core.grade(rgb, p)
@@ -1077,9 +1173,12 @@ class Api:
                     o_im = o_im.resize((maxw, max(1, round(o_im.size[1] * maxw / o_im.size[0]))), Image.BILINEAR)
                 after = self._srv.put_pil('prev', o_im, fmt='JPEG', quality=89)
                 shn = None
+                wr = float(rgb.shape[1])
                 if shoulders:
-                    wr = float(rgb.shape[1])
                     shn = [[shoulders['l'][0] / wr, shoulders['l'][1] / wr], [shoulders['r'][0] / wr, shoulders['r'][1] / wr]]
+                hcn = None
+                if head_center:
+                    hcn = [head_center[0] / wr, head_center[1] / wr]
                 return dict(
                     after=after,
                     before=c['before'] if want_before else None,
@@ -1091,6 +1190,7 @@ class Api:
                     widen_warn=widen_warn,
                     fast=fast,
                     sh=shn,
+                    head_c=hcn,
                     sh_unsure=bool(shoulders and shoulders.get('unsure')),
                     eyes=eyes_auto,
                     hair=c_full.get('hair_auto'),

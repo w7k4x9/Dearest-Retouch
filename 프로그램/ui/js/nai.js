@@ -419,6 +419,7 @@ window.NAI = (() => {
 
   return {
     init,
+    setFixMode,
     onEnter: () => selectPath(APP.curPath),
     onFilesChanged: () => { if (APP.tab === 'nai') selectPath(APP.curPath); },
     selectPath,

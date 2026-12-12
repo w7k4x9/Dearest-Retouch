@@ -242,7 +242,9 @@
                   <button class="active" data-t="push" title="픽셀 밀기 (W)">밀기</button>
                   <button data-t="pucker" title="오목하게 축소 (S)">오목</button>
                   <button data-t="bloat" title="볼록하게 확대 (B)">볼록</button>
-                  <button data-t="restore" title="원본 복원 (R)">복원</button>
+                  <button data-t="fix" title="배경·문틀 고정 칠하기 (F)">고정</button>
+                  <button data-t="erase" title="광택 지우개 (E)">광택지우개</button>
+                  <button data-t="restore" title="원본·고정 복원 (R)">복원</button>
                 </div>
                 <button class="btn btn-sm" id="btnLiqUndo" disabled>취소</button>
                 <button class="btn btn-sm" id="btnLiqReset" disabled>초기화</button>
@@ -272,6 +274,7 @@
               <div class="compare-box hidden" id="liqCanvasBox">
                 <div class="compare-inner" id="liqInner">
                   <canvas class="liq-canvas" id="liqCanvas"></canvas>
+                  <img class="liq-prev-img hidden" id="liqPrevImg" alt="">
                 </div>
                 <div class="liq-cursor" id="liqCursor"></div>
               </div>
@@ -400,25 +403,56 @@
 
             <div class="insp-scroll hidden" id="liqInspBody">
               <div class="sec">
-                <div class="sec-h" style="cursor:default;"><span>유동화 브러시</span></div>
+                <div class="sec-h" style="cursor:default;"><span>유동화 · 광택 지우개</span></div>
                 <div class="sec-b">
                   <div class="sl-row">
-                    <div class="sl-head"><span>크기</span><span class="sl-val" id="vLiqSize">8%</span></div>
-                    <input type="range" id="liqSize" min="2" max="24" step="0.5" value="8">
+                    <div class="sl-head"><span>브러시 크기</span><span class="sl-val" id="vLiqSize">8%</span></div>
+                    <input type="range" id="liqSize" min="1" max="24" step="0.5" value="8">
                   </div>
                   <div class="sl-row">
                     <div class="sl-head"><span>압력</span><span class="sl-val" id="vLiqStr">45%</span></div>
                     <input type="range" id="liqStr" min="0.1" max="1.0" step="0.05" value="0.45">
                   </div>
-                  <div class="tiny mt-6" id="liqOpsInfo">드래그해서 턱선·눈·비율을 다듬으세요.</div>
+                  <div class="row-between mt-6">
+                    <span class="tiny" id="liqOpsInfo">드래그해서 턱선·어깨·광택을 다듬으세요.</span>
+                    <button class="linkbtn inline hidden" id="btnLiqClearFix">고정 지우기</button>
+                  </div>
                 </div>
               </div>
+
+              <div class="sec">
+                <div class="sec-h" style="cursor:default;">
+                  <span>배경 왜곡 방지</span>
+                  <span class="sec-tag on" id="liqBgTag">배경 보호</span>
+                </div>
+                <div class="sec-b">
+                  <div class="set-row">
+                    <span>배경 보호 (캐릭터만 변형)</span>
+                    <input type="checkbox" class="sw-inp" id="liqCharOnly" checked>
+                  </div>
+                  <div id="liqFillBox" style="padding-top:4px;">
+                    <div class="sl-row">
+                      <div class="sl-head"><span>빈 배경 메우기</span></div>
+                      <select id="liqFillMode">
+                        <option value="lama">로컬 LaMa (무료·빠름)</option>
+                        <option value="nai">NAI API (고품질 인페인트)</option>
+                      </select>
+                    </div>
+                    <div class="row mt-6">
+                      <button class="btn btn-sm" style="flex:1" id="btnLiqPreview" disabled>배경 보호 결과 미리보기</button>
+                      <button class="btn btn-ghost btn-sm hidden" id="btnLiqBackEdit">다시 수정</button>
+                    </div>
+                    <div class="tiny mt-6" id="liqPrevInfo">고정(F)으로 배경·문틀을 칠하거나, 미리보기로 캐릭터만 변형된 결과를 확인할 수 있어요.</div>
+                  </div>
+                </div>
+              </div>
+
               <div class="sec">
                 <div class="sec-h" style="cursor:default;"><span>단축키</span></div>
                 <div class="sec-b">
                   <div class="tiny" style="line-height:1.8;">
-                    <strong>W</strong> 밀기 · <strong>S</strong> 오목 · <strong>B</strong> 볼록 · <strong>R</strong> 복원<br>
-                    <strong>[ / ]</strong> 붓 크기 · <strong>Space</strong> 원본 비교 · <strong>Ctrl+Z</strong> 취소
+                    <strong>W</strong> 밀기 · <strong>S</strong> 오목 · <strong>B</strong> 볼록 · <strong>F</strong> 고정 · <strong>E</strong> 광택지우개 · <strong>R</strong> 복원<br>
+                    <strong>[ / ]</strong> 크기 · <strong>Space</strong> 원본 비교 · <strong>Ctrl+Z</strong> 취소
                   </div>
                 </div>
               </div>
@@ -470,6 +504,7 @@
                   <img id="rtAfterImg" alt="">
                   <div class="cmp-before-clip" id="rtBeforeClip"><img id="rtBeforeImg" alt=""></div>
                   <div class="cmp-divider" id="rtDivider"></div>
+                  <div class="pin-layer hidden" id="rtPinLayer"></div>
                 </div>
               </div>
               <div class="side-by-side hidden" id="rtViewSide">
@@ -619,12 +654,55 @@
                     <label class="sw"><input type="checkbox" id="fxHead"> 머리 작게</label>
                     <span class="sl-val" id="vHeadAmt">5%</span>
                   </div>
-                  <input type="range" id="fxHeadAmt" min="0.01" max="0.15" step="0.01" value="0.05" style="margin-bottom:6px;">
+                  <input type="range" id="fxHeadAmt" min="0.01" max="0.15" step="0.01" value="0.05" style="margin-bottom:4px;">
+                  <div id="fxHeadBox" class="hidden" style="padding:0 0 8px 6px;">
+                    <div class="sl-row">
+                      <div class="sl-head"><span>정수리 누르기</span><span class="sl-val" id="vHeadTop">5%</span></div>
+                      <input type="range" id="fxHeadTop" min="0" max="0.45" step="0.01" value="0.05">
+                    </div>
+                    <div class="row mt-6">
+                      <button class="btn btn-sm" style="flex:1" id="btnHeadPin">머리 핀 지정</button>
+                      <button class="btn btn-ghost btn-sm hidden" id="btnHeadPinReset">자동</button>
+                    </div>
+                    <div class="tiny mt-6" id="headPinMsg"></div>
+                  </div>
+
                   <div class="row-between">
                     <label class="sw"><input type="checkbox" id="fxWiden"> 어깨 넓히기</label>
                     <span class="sl-val" id="vWidenAmt">7%</span>
                   </div>
-                  <input type="range" id="fxWidenAmt" min="0.01" max="0.15" step="0.01" value="0.07" style="margin-bottom:6px;">
+                  <input type="range" id="fxWidenAmt" min="0.01" max="0.15" step="0.01" value="0.07" style="margin-bottom:4px;">
+                  <div id="fxWidenBox" class="hidden" style="padding:0 0 8px 6px;">
+                    <div class="set-row" style="padding:3px 0;">
+                      <span>좌/우 따로 조절 (한쪽만 가능)</span>
+                      <input type="checkbox" class="sw-inp" id="fxWidenSplit">
+                    </div>
+                    <div id="fxWidenSplitBox" class="hidden">
+                      <div class="sl-row">
+                        <div class="sl-head"><span>왼쪽 어깨</span><span class="sl-val" id="vWidenL">7%</span></div>
+                        <input type="range" id="fxWidenL" min="0" max="0.15" step="0.01" value="0.07">
+                      </div>
+                      <div class="sl-row">
+                        <div class="sl-head"><span>오른쪽 어깨</span><span class="sl-val" id="vWidenR">7%</span></div>
+                        <input type="range" id="fxWidenR" min="0" max="0.15" step="0.01" value="0.07">
+                      </div>
+                    </div>
+                    <div class="row mt-6">
+                      <button class="btn btn-sm" style="flex:1" id="btnShPin">어깨 핀 지정</button>
+                      <button class="btn btn-ghost btn-sm hidden" id="btnShPinReset">자동</button>
+                    </div>
+                    <div class="tiny mt-6" id="shPinMsg"></div>
+                  </div>
+
+                  <div class="sl-row" style="margin-bottom:4px;">
+                    <div class="sl-head"><span>빈 배경 메우기</span></div>
+                    <select id="fxBgFillMode">
+                      <option value="lama">로컬 LaMa (무료·빠름)</option>
+                      <option value="nai">NAI API (고품질 인페인트)</option>
+                    </select>
+                  </div>
+                  <button class="btn btn-sm hidden" style="width:100%;margin-bottom:8px;" id="btnRtNaiBgPreview">이 장 NAI 빈 배경 미리보기</button>
+
                   <div class="row-between">
                     <label class="sw"><input type="checkbox" id="fxNeck"> 목 굵게</label>
                     <span class="sl-val" id="vNeckAmt">20%</span>
@@ -639,6 +717,7 @@
                   </div>
                   <label class="sw mt-6"><input type="checkbox" id="fxErase"> 인물 제거</label>
                   <hr class="sep-line">
+                  <button class="btn btn-sm" style="width:100%;margin-bottom:7px;" id="btnJumpErase">이 장 광택 지우개 / 유동화 손보기</button>
                   <label class="sw"><input type="checkbox" id="perOffBody"> 이 장만 색감만 적용</label>
                 </div>
               </details>

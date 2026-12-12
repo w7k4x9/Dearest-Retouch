@@ -164,15 +164,23 @@ def apply(rgb, per, alpha=None, L=None):
     return np.clip(erase(out, per.get('erase')), 0, 1)
 
 
-# ------------------------------------------------------------------ 포토샵 픽셀 유동화 (Liquify)
-def liquify_apply_rgb(rgb_u8, ops):
-    """포토샵 픽셀 유동화 연산(ops)을 원본 해상도에 정확히 적용 (float32 역매핑 + INTER_CUBIC).
-    좌표 x, y, dx, dy, r 은 모두 이미지 가로 너비 W 기준 정규화 비율 (JS 60fps 캔버스와 동일 수식)."""
+# ------------------------------------------------------------------ 포토샵 픽셀 유동화 (Liquify + 고정 칠하기 + 광택 지우개 + 배경 보호)
+def liquify_apply_rgb(rgb_u8, ops, char_only=False, fill_mode='lama', image_path=None, nai_model='nai-diffusion-4-5-full'):
+    """포토샵 픽셀 유동화 연산(ops)을 원본 해상도에 정확히 적용.
+    지원 op 타입:
+      - push / pucker / bloat / restore: 픽셀 유동화 (JS 60fps 캔버스와 동일 수식)
+      - fix: 고정 칠하기 (칠한 영역은 이후 변형에서 0으로 고정 — 배경·문틀·소품 보호)
+      - erase: 광택 지우개 (변형 후 주변 색으로 깔끔하게 인페인트)
+    char_only=True 이면 캐릭터 분리(anime_seg) 후 캐릭터 층만 변형하고,
+    드러난 빈 배경만 로컬 LaMa 또는 NAI API(fill_mode='nai')로 채워 공간 왜곡을 방지."""
     h, w = rgb_u8.shape[:2]
     if not ops:
         return rgb_u8.copy()
     disp_x = np.zeros((h, w), np.float32)
     disp_y = np.zeros((h, w), np.float32)
+    fix_map = np.zeros((h, w), np.float32)
+    erase_dabs = []
+    has_geo = False
 
     for op in ops:
         t = op.get('t', 'push')
@@ -180,6 +188,13 @@ def liquify_apply_rgb(rgb_u8, ops):
         cy = float(op.get('y', 0.0)) * w
         rad = max(2.0, float(op.get('r', 0.05)) * w)
         st = float(np.clip(float(op.get('s', 0.45)), 0.01, 1.0))
+
+        if t == 'erase':
+            erase_dabs.append((float(op.get('x', 0.0)), float(op.get('y', 0.0)), float(op.get('r', 0.02))))
+            continue
+        if t == 'clear_fix':
+            fix_map.fill(0.0)
+            continue
 
         x0 = max(0, int(np.floor(cx - rad)))
         x1 = min(w, int(np.ceil(cx + rad)) + 1)
@@ -198,15 +213,31 @@ def liquify_apply_rgb(rgb_u8, ops):
 
         fall = np.where(inside, (1.0 - d2) ** 2, 0.0).astype(np.float32)
 
+        if t == 'fix':
+            # 고정 마스크 칠하기 (칠한 곳 1.0)
+            k_fix = np.where(inside, np.clip((1.0 - d2) * 2.2, 0.0, 1.0), 0.0).astype(np.float32)
+            fix_map[y0:y1, x0:x1] = np.maximum(fix_map[y0:y1, x0:x1], k_fix)
+            continue
+
         if t == 'restore':
             k = np.clip(fall * (0.28 + 0.55 * st), 0.0, 1.0)
             disp_x[y0:y1, x0:x1] *= (1.0 - k)
             disp_y[y0:y1, x0:x1] *= (1.0 - k)
-        elif t == 'push':
+            fix_map[y0:y1, x0:x1] *= (1.0 - k)
+            continue
+
+        # 고정 칠한 영역은 변형 강도 0으로 잠금
+        allow = 1.0 - fix_map[y0:y1, x0:x1]
+        fall_eff = fall * allow
+        if not (fall_eff > 1e-5).any():
+            continue
+
+        if t == 'push':
+            has_geo = True
             vx = float(op.get('dx', 0.0)) * w
             vy = float(op.get('dy', 0.0)) * w
-            step_x = -vx * fall * (0.35 + 0.65 * st)
-            step_y = -vy * fall * (0.35 + 0.65 * st)
+            step_x = -vx * fall_eff * (0.35 + 0.65 * st)
+            step_y = -vy * fall_eff * (0.35 + 0.65 * st)
             sx = np.clip(xx + step_x - x0, 0, x1 - x0 - 1)
             sy = np.clip(yy + step_y - y0, 0, y1 - y0 - 1)
             old_dx = cv2.remap(disp_x[y0:y1, x0:x1], sx, sy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
@@ -214,8 +245,9 @@ def liquify_apply_rgb(rgb_u8, ops):
             disp_x[y0:y1, x0:x1] = np.where(inside, old_dx + step_x, disp_x[y0:y1, x0:x1])
             disp_y[y0:y1, x0:x1] = np.where(inside, old_dy + step_y, disp_y[y0:y1, x0:x1])
         elif t in ('pucker', 'bloat'):
+            has_geo = True
             sign = 1.0 if t == 'pucker' else -1.0
-            amp = sign * rad * 0.14 * st * fall
+            amp = sign * rad * 0.14 * st * fall_eff
             step_x = rx * amp
             step_y = ry * amp
             sx = np.clip(xx + step_x - x0, 0, x1 - x0 - 1)
@@ -225,14 +257,60 @@ def liquify_apply_rgb(rgb_u8, ops):
             disp_x[y0:y1, x0:x1] = np.where(inside, old_dx + step_x, disp_x[y0:y1, x0:x1])
             disp_y[y0:y1, x0:x1] = np.where(inside, old_dy + step_y, disp_y[y0:y1, x0:x1])
 
-    yy_all, xx_all = np.mgrid[0:h, 0:w].astype(np.float32)
-    mx = np.clip(xx_all + disp_x, 0, w - 1)
-    my = np.clip(yy_all + disp_y, 0, h - 1)
-    return cv2.remap(rgb_u8, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    has_alpha = (rgb_u8.ndim == 3 and rgb_u8.shape[2] == 4)
+    rgb3 = rgb_u8[:, :, :3]
+    out_rgb_f = rgb3.astype(np.float32) / 255.0
+
+    if has_geo and (np.abs(disp_x).max() > 0.05 or np.abs(disp_y).max() > 0.05):
+        # 최종적으로도 고정 영역은 변위 0 보장
+        if fix_map.max() > 0.01:
+            disp_x *= (1.0 - fix_map)
+            disp_y *= (1.0 - fix_map)
+        yy_all, xx_all = np.mgrid[0:h, 0:w].astype(np.float32)
+        mx = np.clip(xx_all + disp_x, 0, w - 1)
+        my = np.clip(yy_all + disp_y, 0, h - 1)
+
+        import head
+        if char_only and head.available():
+            alpha = head.segment(rgb3)
+            fill_fn = None
+            if fill_mode == 'nai':
+                import nai
+                def _nai_fill(rf, hole_b):
+                    return nai.inpaint_background(rf, hole_b, alpha=alpha, image_path=image_path, model_id=nai_model)
+                fill_fn = _nai_fill
+            out_rgb_f = head._composite(
+                out_rgb_f,
+                alpha,
+                mx,
+                my,
+                None,
+                fh=0.2 * min(h, w),
+                tiled=(fill_mode != 'nai'),
+                fill_fn=fill_fn,
+            )
+        else:
+            remapped = cv2.remap(rgb3, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            out_rgb_f = remapped.astype(np.float32) / 255.0
+
+    if erase_dabs:
+        out_rgb_f = np.clip(erase(out_rgb_f, erase_dabs), 0.0, 1.0)
+
+    out_rgb_u8 = (np.clip(out_rgb_f, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    if has_alpha:
+        if has_geo and not char_only:
+            yy_all, xx_all = np.mgrid[0:h, 0:w].astype(np.float32)
+            mx = np.clip(xx_all + disp_x, 0, w - 1)
+            my = np.clip(yy_all + disp_y, 0, h - 1)
+            a_ch = cv2.remap(rgb_u8[:, :, 3], mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        else:
+            a_ch = rgb_u8[:, :, 3]
+        return np.dstack([out_rgb_u8, a_ch])
+    return out_rgb_u8
 
 
-def liquify_save_file(orig_path, ops):
-    """원본 파일을 이전\\픽셀유동화 에 백업하고, 고해상도 픽셀 유동화 결과를 메타데이터 보존하며 저장."""
+def liquify_save_file(orig_path, ops, char_only=False, fill_mode='lama', nai_model='nai-diffusion-4-5-full', precomputed_arr=None):
+    """원본 파일을 이전\\픽셀유동화 에 백업하고, 고해상도 픽셀 유동화(+광택 지우개+배경 보호) 결과를 메타데이터 보존하며 저장."""
     import os, shutil, time
     from PIL import Image, ImageOps, PngImagePlugin
 
@@ -249,9 +327,20 @@ def liquify_save_file(orig_path, ops):
         orig_info = dict(raw_im.info or {})
         im = ImageOps.exif_transpose(raw_im)
         has_alpha = im.mode == 'RGBA'
-        arr = np.asarray(im.convert('RGBA' if has_alpha else 'RGB'))
+        if precomputed_arr is None:
+            arr = np.asarray(im.convert('RGBA' if has_alpha else 'RGB'))
 
-    out_arr = liquify_apply_rgb(arr, ops)
+    if precomputed_arr is not None:
+        out_arr = precomputed_arr
+    else:
+        out_arr = liquify_apply_rgb(
+            arr,
+            ops,
+            char_only=char_only,
+            fill_mode=fill_mode,
+            image_path=orig_path,
+            nai_model=nai_model,
+        )
     out_im = Image.fromarray(out_arr)
 
     tmp = orig_path + '.liq.tmp'

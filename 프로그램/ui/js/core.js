@@ -153,7 +153,7 @@ class CompareZoomer {
       this.setScale(this.scale * f);
     }, { passive: false });
     this.wrap.addEventListener('pointerdown', e => {
-      if (e.target.closest('.cmp-divider, .zoom-bar, canvas')) return;
+      if (e.target.closest('.cmp-divider, .zoom-bar, canvas, .pin-dot, .pin-layer.click-place')) return;
       if (e.button !== 0 || this.scale <= 1.01) return;
       this._drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty };
       this.wrap.setPointerCapture(e.pointerId);
@@ -217,6 +217,17 @@ function jumpToNai(path) {
   if (window.NAI) window.NAI.selectPath(path || APP.curPath);
 }
 window.jumpToNai = jumpToNai;
+
+function jumpToLiquify(path, tool) {
+  if (path) APP.curPath = path;
+  switchTab('nai');
+  if (window.NAI) {
+    if (window.NAI.setFixMode) window.NAI.setFixMode('liquify');
+    window.NAI.selectPath(path || APP.curPath);
+  }
+  if (tool && window.LIQUIFY && window.LIQUIFY.setTool) window.LIQUIFY.setTool(tool);
+}
+window.jumpToLiquify = jumpToLiquify;
 
 $$('#mainNav .nav-tab').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
 

@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KEY_FILE = os.path.join(HERE, 'nai_key.txt')
 
 GEN_URL = 'https://image.novelai.net/ai/generate-image'
-SUB_URL = 'https://api.novelai.net/user/subscription'
+SUB_URL = 'https://image.novelai.net/user/subscription'
 
 MODELS = [
     {'id': 'nai-diffusion-4-5-full', 'name': 'NAI V4.5 Full (추천)', 'v4': True, 'inpaint': 'nai-diffusion-4-5-full-inpainting'},
@@ -91,7 +91,12 @@ def test_connection(key=None):
     except urllib.error.HTTPError as e:
         if e.code == 401:
             return dict(ok=False, error='토큰이 올바르지 않거나 만료됐어요 (401).')
-        return dict(ok=False, error=f'서버 오류 ({e.code})')
+        msg = ''
+        try:
+            msg = e.read().decode('utf-8', 'ignore')[:200]
+        except Exception:
+            pass
+        return dict(ok=False, error=f'서버 오류 ({e.code})' + (f': {msg}' if msg else ''))
     except Exception as e:
         return dict(ok=False, error=f'연결 실패: {e}')
 
@@ -592,3 +597,153 @@ def save_fixed(orig_path, fixed_im):
         fixed_im.save(tmp, 'PNG', compress_level=4)
     os.replace(tmp, orig_path)
     return bk_path
+
+
+_PERSON_TAG_WORDS = (
+    '1boy', '1girl', '2boys', '2girls', 'multiple boys', 'multiple girls', 'solo', 'couple',
+    'male focus', 'female focus', 'boy', 'girl', 'man', 'woman', 'person', 'character',
+    'hair', 'bangs', 'ponytail', 'braid', 'ahoge', 'sidelocks', 'eyes', 'eye', 'pupils',
+    'eyebrows', 'eyelashes', 'face', 'nose', 'mouth', 'lips', 'smile', 'frown', 'blush',
+    'blushing', 'expression', 'looking at', 'looking away', 'looking back', 'gaze',
+    'ear', 'ears', 'neck', 'collarbone', 'shoulder', 'shoulders', 'arm', 'arms', 'hand',
+    'hands', 'finger', 'fingers', 'chest', 'torso', 'waist', 'hip', 'leg', 'legs', 'body',
+    'portrait', 'upper body', 'cowboy shot', 'full body', 'close-up', 'from side', 'from behind',
+    'shirt', 'suit', 'jacket', 'coat', 'dress', 'uniform', 'hoodie', 'sweater', 'vest',
+    'tie', 'necktie', 'ribbon', 'collar', 'sleeve', 'sleeves', 'pants', 'skirt', 'gloves',
+    'glasses', 'eyewear', 'earring', 'necklace', 'jewelry', 'hat', 'cap', 'headwear',
+    'standing', 'sitting', 'leaning', 'holding', 'crossed arms', 'hands in pockets', 'pose',
+    'sweat', 'tears', 'scar', 'mole', 'freckles', 'tattoo', 'skin', 'jaw', 'chin',
+)
+
+
+def _bg_prompt_from_meta(meta):
+    """원본 NAI 메타데이터에서 인물 태그를 걷어내고 화풍·배경·조명 태그만 남김."""
+    base = (meta or {}).get('prompt') or ''
+    kept = []
+    for raw_tok in base.split(','):
+        tok = raw_tok.strip()
+        if not tok:
+            continue
+        low = tok.lower().strip('{}[]() ')
+        if any(w in low for w in _PERSON_TAG_WORDS):
+            continue
+        kept.append(tok)
+    prefix = 'no humans, empty background, scenery, clean seamless background'
+    if kept:
+        return prefix + ', ' + ', '.join(kept[:35])
+    return prefix + ', best quality, amazing quality, very aesthetic, detailed background'
+
+
+def inpaint_background(
+    rgb_f32,
+    hole_bool,
+    alpha=None,
+    image_path=None,
+    model_id='nai-diffusion-4-5-full',
+    strength=0.92,
+    scale=5.0,
+    steps=28,
+    feather=8,
+):
+    """캐릭터 변형 후 비어버린 배경 영역(hole_bool)만 NAI API 인페인팅으로 자연스럽게 복원.
+    - 빈자리 안쪽의 기존 인물 색 잔상을 _pushpull 로 먼저 지운 뒤 NAI infill 호출 → 유령 머리카락/어깨 방지
+    - 크롭 영역은 Opus 무료 한도(1024×1024) 이내로 자동 조정
+    반환: rgb float32 (H, W, 3) 0..1"""
+    tok = load_key()
+    if not tok:
+        raise RuntimeError('NAI 배경 메우기를 쓰려면 먼저 NAI API 토큰을 입력·저장해 주세요.')
+
+    h, w = rgb_f32.shape[:2]
+    hole = np.asarray(hole_bool, dtype=bool)
+    if not hole.any():
+        return rgb_f32
+
+    import head
+    unknown = ((alpha > 0.04) | hole) if (alpha is not None and alpha.shape == (h, w)) else hole
+    # 빈자리에 남은 옛 인물 픽셀을 순수 배경색으로 밀어 초기화 (i2i 잔상으로 인물이 다시 그려지는 것 방지)
+    prefill = head._pushpull(rgb_f32.astype(np.float32), hole, unknown)
+    prefill_u8 = (np.clip(prefill, 0, 1) * 255 + 0.5).astype(np.uint8)
+    im0 = Image.fromarray(prefill_u8)
+
+    mask_u8 = hole.astype(np.uint8) * 255
+    x0, y0, x1, y1 = _compute_crop_box(w, h, mask_u8, pad_mult=2.8)
+    cw, ch = x1 - x0, y1 - y0
+    tw, th = _fit_opus_size(cw, ch, max_pixels=1048576)
+    crop_im = im0.crop((x0, y0, x1, y1)).resize((tw, th), Image.LANCZOS)
+
+    m_info = MODEL_MAP.get(model_id) or MODELS[0]
+    api_model = m_info['inpaint']
+    is_v4 = bool(m_info['v4'])
+
+    meta = extract_meta(image_path) if (image_path and os.path.isfile(image_path)) else {}
+    prompt_s = _bg_prompt_from_meta(meta)
+    uc_base = (meta.get('uc') or '').strip() or DEFAULT_UC
+    uc_s = (
+        '1boy, 1girl, 2boys, 2girls, person, human, character, hair, head, face, ear, neck, '
+        'shoulder, arm, hand, clothes, silhouette, ghosting, shadow of person, blurry background, '
+        + uc_base
+    )
+    seed_i = random.randint(1, 2**31 - 1)
+    strength_f = float(np.clip(float(strength), 0.5, 1.0))
+    steps_i = int(np.clip(int(steps), 15, 50))
+    scale_f = float(np.clip(float(scale), 1.0, 10.0))
+
+    crop_m = mask_u8[y0:y1, x0:x1]
+    k_dil = max(3, int(round(min(cw, ch) * 0.01)) | 1)
+    crop_m_dil = cv2.dilate((crop_m > 127).astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_dil, k_dil)))
+    m_pil = Image.fromarray(crop_m_dil).resize((tw, th), Image.NEAREST)
+
+    params = dict(
+        params_version=3 if is_v4 else 1,
+        width=tw,
+        height=th,
+        scale=scale_f,
+        sampler='k_euler_ancestral',
+        steps=steps_i,
+        n_samples=1,
+        ucPreset=0,
+        qualityToggle=True,
+        seed=seed_i,
+        extra_noise_seed=seed_i,
+        image=_b64_png(crop_im),
+        mask=_b64_png(m_pil),
+        strength=strength_f,
+        inpaintImg2ImgStrength=strength_f,
+        noise=0.0,
+        add_original_image=True,
+        negative_prompt=uc_s,
+        cfg_rescale=0.0,
+        noise_schedule='karras' if is_v4 else 'native',
+        dynamic_thresholding=False,
+        legacy=False,
+        legacy_v3_extend=False,
+    )
+    if is_v4:
+        params['v4_prompt'] = dict(
+            caption=dict(base_caption=prompt_s, char_captions=[]),
+            use_coords=False,
+            use_order=True,
+        )
+        params['v4_negative_prompt'] = dict(
+            caption=dict(base_caption=uc_s, char_captions=[]),
+            legacy_uc=False,
+        )
+        params['deliberate_euler_ancestral_bug'] = False
+        params['prefer_brownian'] = True
+        params['skip_cfg_above_sigma'] = 19
+
+    payload = dict(input=prompt_s, model=api_model, action='infill', parameters=params)
+    gen_im = _call_nai(payload, tok)
+    gen_crop = np.asarray(gen_im.resize((cw, ch), Image.LANCZOS), np.float32) / 255.0
+
+    # 빈자리(+ 좁은 페더링 경계)만 NAI 결과로 치환 — 바깥 원본 배경은 100% 보존
+    cm_f = (crop_m > 127).astype(np.float32)
+    fe = max(2, int(round(feather * max(cw, ch) / 900.0)))
+    k_d = max(3, (fe // 2) | 1)
+    m_d = cv2.dilate(cm_f, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_d, k_d)))
+    bl = cv2.GaussianBlur(m_d, (0, 0), max(1.2, fe * 0.4))
+    bl = np.clip(np.maximum(cm_f, bl), 0.0, 1.0)[..., None]
+
+    out = rgb_f32.astype(np.float32).copy()
+    out[y0:y1, x0:x1] = out[y0:y1, x0:x1] * (1.0 - bl) + gen_crop * bl
+    return np.clip(out, 0.0, 1.0)
